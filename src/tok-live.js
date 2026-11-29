@@ -18,7 +18,7 @@ const SOL = 'So11111111111111111111111111111111111111112';
 const TRADER_IN = /"(?:traderPublicKey|txSigner|trader|user)"\s*:\s*"([1-9A-HJ-NP-Za-km-z]{32,44})"/;
 const SIG = /^[1-9A-HJ-NP-Za-km-z]{64,100}$/;
 const BUY_IN = /"action"\s*:\s*"(?:buy|sell)"/, QA_IN = /"quoteAmount"\s*:\s*([0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)/;
-const BIG_STORE_MIN = 0.1;   /* r226: trades (buys AND sells) of >= 0.1 SOL on ANY token reach Pulse. 0.1 SOL is only an anti-dust floor, not a "size filter" (r163 used 0.5, buys only) */
+const BIG_STORE_MIN = 0.5;   /* r227: trades (buys AND sells) of >= 0.5 SOL on ANY token reach Pulse clients. This is a transport/CPU limit for the free instance (r226's 0.1 SOL flooded Pulse); what users SEE is selected client-side, not by size */
 const clean = v => typeof v === 'string' ? v.replace(/[\u0000-\u001f<>]/g, '').slice(0, 32) : null;
 const pos = v => { const n = typeof v === 'string' ? Number(v) : v; return typeof n === 'number' && Number.isFinite(n) && n > 0 && n < 1e15 ? n : null; };
 
@@ -212,7 +212,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
         const msg = JSON.stringify(rec); const t = now();
         for (const [ws, c] of clients) { if (!c.trades || !(c.mints.has(j.mint) || (w && c.wallets.has(w)) || (isBig && c.bigMin > 0 && sol >= c.bigMin))) continue; if (ws.readyState !== 1) continue;
           if (t - c.tw > 1000) { c.tw = t; c.tn = 0; } if (++c.tn > 30) { inc('tok_trade_rate_drop'); continue; }
-          if ((ws.bufferedAmount || 0) > 256 * 1024) continue; try { ws.send(msg); sent++; } catch {} } }
+          if ((ws.bufferedAmount || 0) > 256 * 1024) continue; try { ws.send(msg); sent++; inc('tok_pulse_pub'); } catch {} } }
     }
     if (!ref.has(j.mint)) return;
     const prev = pend.get(j.mint);
