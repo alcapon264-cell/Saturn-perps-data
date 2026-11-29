@@ -22,7 +22,7 @@ test('isolation: the existing Saturn WebSocket constant and hosts never appear i
 
 test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the gateway client has a fixed path allow-list; no signing anywhere', () => {
   const callers = Object.entries(prod).filter(([f, t]) => /\bfetch\s*\(|fetchImpl\s*\(|https?\.request|net\.connect|axios/.test(t) && !/live-check/.test(f)).map(([f]) => f);
-  assert.deepEqual(callers.sort(), ['server.js', 'src/hl-exec.js', 'src/jupiter.js', 'src/pm-data.js', 'src/pm-trade.js', 'src/pm-wallet.js', 'src/pyth.js', 'src/stocks.js', 'src/tok-meta.js', 'src/viewsources.js'], 'outbound HTTP lives in exactly three modules (r120 view sources, r128 Hyperliquid relay) + r133 keep-awake');
+  assert.deepEqual(callers.sort(), ['server.js', 'src/hl-exec.js', 'src/jupiter.js', 'src/pm-data.js', 'src/pm-trade.js', 'src/pm-wallet.js', 'src/pulse-act.js', 'src/pyth.js', 'src/stocks.js', 'src/tok-meta.js', 'src/viewsources.js'], 'outbound HTTP lives in exactly three modules (r120 view sources, r128 Hyperliquid relay) + r133 keep-awake');
   /* r166: token pictures are read-only GETs: https only, public host names only (no IPs/localhost), 4 s timeout, 64 KB cap, one fixed Pump.fun coin path */
   { const tm = prod['src/tok-meta.js'], tmc = tm.replace(/\/\*[\s\S]*?\*\//g, ''); assert.match(tm, /const PUMP_COIN = 'https:\/\/frontend-api-v3\.pump\.fun\/coins\/';/);
     assert.deepEqual([...tmc.matchAll(/fetchImpl\(([^,]+),/g)].map(m => m[1].trim()), ['u.href']); assert.match(tmc, /u\.protocol !== 'https:' \|\| !okHost\(u\.hostname\)/); assert.match(tmc, /65536/);
@@ -33,6 +33,12 @@ test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the
   const pmd = prod['src/pm-data.js']; assert.match(pmd, /const GAMMA = 'https:\/\/gamma-api\.polymarket\.com', CLOB = 'https:\/\/clob\.polymarket\.com', DATA = 'https:\/\/data-api\.polymarket\.com';/);
   assert.match(pmd, /method: 'GET'/); const pmCode = pmd.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!/'POST'|\/order|privateKey|signTyped|POLY_API_KEY|builder_secret|BUILDER_/i.test(pmCode), 'no trading in the read-only Prediction module');
+  /* r224: Pulse activity is read-only: GETs to two fixed Polymarket paths; its Hyperliquid WebSocket only subscribes (allMids/trades) and posts two info reads */
+  { const pa = prod['src/pulse-act.js'], pac = pa.replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.match(pa, /const PM_DATA = 'https:\/\/data-api\.polymarket\.com', PM_CLOB = 'https:\/\/clob\.polymarket\.com';/); assert.match(pa, /export const PA_HL_WS = 'wss:\/\/api\.hyperliquid\.xyz\/ws';/);
+    assert.deepEqual([...pac.matchAll(/getJson\(([^)]+)\)/g)].map(m => m[1].trim()).filter(x => x !== 'u'), ["PM_DATA + '/trades?limit=100&takerOnly=true&filterType=CASH&filterAmount=' + minPm", "PM_CLOB + '/midpoint?token_id=' + t"]);
+    assert.deepEqual([...pac.matchAll(/\{ type: '(\w+)', user: it\.who/g)].map(m => m[1]).sort(), ['clearinghouseState', 'clearinghouseState', 'userFills']);
+    assert.ok(!/'POST'|method: 'POST'/.test(pac) && !/privateKey|\bsign\w*\(|exchange/i.test(pac), 'pulse-act never trades or signs (its only WebSocket "post" is an info read)'); }
   /* r143: Prediction trading support never trades: its only outbound calls are Polymarket's bridge (deposit addresses, supported assets).
    * No CLOB, no relayer submission, no order/cancel/transfer code: orders are signed and sent by the user's browser. */
   const pt = prod['src/pm-trade.js'], ptCode = pt.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -71,6 +77,7 @@ test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the
     const code = t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
       /* r143 read-only exceptions, exact strings only: Data API positions lookup (pm-data.js) and Polymarket bridge deposit ADDRESSES (pm-trade.js) */
       .replace(f === 'src/pm-data.js' ? /'\/v2\/positions\?user=' |path === '\/v1\/pm\/positions'/g : /^\b$/, '')
+      .replace(f === 'src/pulse-act.js' ? /'\/trades\?limit=100&takerOnly=true&filterType=CASH&filterAmount='/g : /^\b$/, '')
       .replace(f === 'src/pm-trade.js' ? /PMX\.bridge \+ '\/deposit'|path === '\/v1\/pm\/x\/bridge-deposit'|\/v1\/pm\/x\/bridge-deposit/g : /^\b$/, '');
     if (!['src/jupiter.js', 'src/gateway.js', 'src/perps-program.js'].includes(f) && !/live-check/.test(f)) assert.ok(!/\/(orders?|positions?|trades?|swap|increase|decrease|close|limit|deposit|withdraw|transfer)\b/i.test(code), f + ' references a trading endpoint outside the gateway');
     if (f === 'src/vendor/hlsign.mjs') continue;   /* r128 vendored audited crypto (pinned by hash below); the relay uses it only to RECOVER signers */
@@ -86,7 +93,7 @@ test('HTTP surface: data routes are GET/OPTIONS only; only the gateway reads bod
   assert.match(prod['src/pm-trade.js'], /maxBody = 16 \* 1024/, 'r143: builder-signing bodies are size-capped');
   const g = prod['src/gateway.js']; assert.match(g, /if \(!G\.executionEnabled\)/, 'transaction routes are behind the execution switch'); assert.match(g, /G\.maxBody/);
   for (const [f, t] of Object.entries(prod)) { if (/live-check/.test(f)) continue; assert.ok(!/\beval\s*\(|new Function|child_process|require\(\s*[^'"]|import\(\s*[^'"]/.test(t) || f === 'server.js', f); }
-  assert.deepEqual([...new Set([...h.matchAll(/path === '([^']+)'/g)].map(m => m[1]))].sort(), ['/', '/healthz', '/internal/status', '/v1/perps/candles', '/v1/perps/markets', '/v1/pm/px', '/v1/pm/wallet/status', '/v1/stocks', '/v1/tok/candles', '/v1/tok/feed', '/v1/tok/meta', '/v1/tok/trader']);   /* r144.3 live coin prices (GET, no body) */   /* r141 read-only Polygon verifier (GET only, checked below) */
+  assert.deepEqual([...new Set([...h.matchAll(/path === '([^']+)'/g)].map(m => m[1]))].sort(), ['/', '/healthz', '/internal/status', '/v1/perps/candles', '/v1/perps/markets', '/v1/pm/px', '/v1/pm/wallet/status', '/v1/pulse/activity', '/v1/stocks', '/v1/tok/candles', '/v1/tok/feed', '/v1/tok/meta', '/v1/tok/trader']);   /* r144.3 live coin prices (GET, no body) */   /* r141 read-only Polygon verifier (GET only, checked below) */
 });
 
 test('secrets: no keys, tokens, URLs with credentials or private hosts hard-coded; .env is ignored', () => {

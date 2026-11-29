@@ -1,0 +1,57 @@
+// r224 Pulse activity — every upstream message here is a MOCK in Hyperliquid / Polymarket's documented shapes.
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { createPulseActivity, b58hex } from '../src/pulse-act.js';
+const H = '0x' + 'ab'.repeat(32), T1 = '0x' + '1'.repeat(40), M1 = '0x' + '2'.repeat(40), T2 = '0x' + '3'.repeat(40);
+function mk(o = {}) { let t = 1_000_000; const sent = [];
+  class WS { constructor() { WS.i = this; this.h = {}; } on(e, f) { this.h[e] = f; } send(x) { sent.push(JSON.parse(x)); } close() {} emit(m) { this.h.message(JSON.stringify(m)); } }
+  const P = createPulseActivity({ WebSocketImpl: WS, now: () => t, mainCoins: ['BTC'], stockCoins: ['xyz:TSLA'], setIntervalImpl: () => 0, setTimeoutImpl: () => 0, fetchImpl: o.fetch || (async () => ({ ok: false, status: 500 })), ...o });
+  P.start(); WS.i.h.open(); return { P, ws: WS.i, sent, tick: ms => { t += ms; }, now: () => t };
+}
+test('fills of one taker order (same hash) are summed into one trade; small orders are dropped', () => {
+  const { P, ws, tick, now } = mk();
+  ws.emit({ channel: 'trades', data: [{ coin: 'BTC', side: 'B', px: '60000', sz: '0.3', time: now(), hash: H, tid: 1, users: [T1, M1] }, { coin: 'BTC', side: 'B', px: '60100', sz: '0.4', time: now(), hash: H, tid: 2, users: [T1, T2] }] });
+  ws.emit({ channel: 'trades', data: [{ coin: 'BTC', side: 'A', px: '60000', sz: '0.01', time: now(), hash: '0x' + 'cd'.repeat(32), tid: 3, users: [M1, T2] }] });
+  tick(3000); P._t.flush(); const L = P.list();
+  assert.equal(L.length, 1); assert.equal(L[0].who, T1.toLowerCase()); assert.equal(L[0].side, 'buy'); assert.ok(Math.abs(L[0].usd - (18000 + 24040)) < 1e-6); assert.ok(Math.abs(L[0].sz - 0.7) < 1e-9);
+  assert.equal(L[0].room, b58hex(H)); assert.ok(L[0].room.length >= 32);
+});
+test('P&L vs the live mid; no mid -> no P&L; stock coins are kind "stock"', () => {
+  const { P, ws, tick, now } = mk();
+  ws.emit({ channel: 'trades', data: [{ coin: 'xyz:TSLA', side: 'A', px: '250', sz: '40', time: now(), hash: H, tid: 1, users: [M1, T1] }] });
+  tick(3000); P._t.flush(); assert.equal(P.list()[0].kind, 'stock'); assert.equal(P.list()[0].sym, 'TSLA'); assert.equal(P.list()[0].pnl, null);
+  ws.emit({ channel: 'allMids', data: { dex: 'xyz', mids: { TSLA: '245' } } });
+  const p = P.list()[0].pnl; assert.equal(p.kind, 'mark'); assert.ok(Math.abs(p.usd - 200) < 1e-9, 'a sell at 250, mid 245 -> +$200');
+});
+test('taker fills lookup gives Open Long + leverage, or Close with Hyperliquid closedPnl (realized)', async () => {
+  const { P, ws, sent, tick, now } = mk();
+  ws.emit({ channel: 'trades', data: [{ coin: 'BTC', side: 'B', px: '60000', sz: '1', time: now(), hash: H, tid: 1, users: [T1, M1] }] }); tick(3000); P._t.flush();
+  const pr = P._t.enrichOne(); await Promise.resolve();
+  let q = sent.filter(x => x.method === 'post').pop(); assert.equal(q.request.payload.type, 'userFills'); assert.equal(q.request.payload.user, T1.toLowerCase());
+  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'userFills', data: [{ coin: 'BTC', hash: H, dir: 'Open Long', closedPnl: '0' }] } } } });
+  await new Promise(r => setTimeout(r, 0));
+  q = sent.filter(x => x.method === 'post').pop(); assert.equal(q.request.payload.type, 'clearinghouseState');
+  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'clearinghouseState', data: { assetPositions: [{ position: { coin: 'BTC', leverage: { type: 'cross', value: 10 } } }] } } } } });
+  await pr; const it = P.list()[0]; assert.equal(it.dir, 'Open Long'); assert.equal(it.lev, 10);
+  ws.emit({ channel: 'allMids', data: { mids: { BTC: '61000' } } }); assert.equal(P.list()[0].pnl.kind, 'unrealized'); assert.ok(Math.abs(P.list()[0].pnl.usd - 1000) < 1e-9);
+  const H2 = '0x' + 'ef'.repeat(32);
+  ws.emit({ channel: 'trades', data: [{ coin: 'BTC', side: 'A', px: '61000', sz: '1', time: now(), hash: H2, tid: 9, users: [M1, T2] }] }); tick(3000); P._t.flush();
+  const pr2 = P._t.enrichOne(); await Promise.resolve(); q = sent.filter(x => x.method === 'post').pop();
+  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'userFills', data: [{ coin: 'BTC', hash: H2, dir: 'Close Long', closedPnl: '812.5' }, { coin: 'BTC', hash: H2, dir: 'Close Long', closedPnl: '10' }] } } } });
+  await pr2; const c = P.list().find(x => x.who === T2.toLowerCase()); assert.equal(c.dir, 'Close Long'); assert.equal(c.pnl.kind, 'realized'); assert.equal(c.pnl.usd, 822.5);
+});
+test('failed lookup leaves a plain Buy/Sell, nothing guessed', async () => {
+  const { P, ws, sent, tick, now } = mk();
+  ws.emit({ channel: 'trades', data: [{ coin: 'BTC', side: 'B', px: '60000', sz: '1', time: now(), hash: H, tid: 1, users: [T1, M1] }] }); tick(3000); P._t.flush();
+  const pr = P._t.enrichOne(); await Promise.resolve(); const q = sent.filter(x => x.method === 'post').pop();
+  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'userFills', data: [] } } } }); await pr;
+  assert.equal(P.list()[0].dir, null); assert.equal(P.list()[0].lev, null);
+});
+test('Polymarket taker trades: buys get P&L from the CLOB midpoint, sells none; junk rows skipped', async () => {
+  const rows = [{ proxyWallet: T1, side: 'BUY', asset: '123456789', size: '3000', price: '0.62', timestamp: 999, title: 'Fed cuts in Dec?', outcome: 'Yes', name: 'mira', transactionHash: H },
+    { proxyWallet: T2, side: 'SELL', asset: '987654321', size: '2000', price: '0.38', timestamp: 998, title: 'BTC 100K', outcome: 'No', pseudonym: 'Ben', transactionHash: '0x' + 'cd'.repeat(32) },
+    { proxyWallet: 'bad', side: 'BUY', asset: '1', size: 'x', price: '2', timestamp: 1, transactionHash: 'no' }];
+  const fetch = async u => ({ ok: true, json: async () => u.includes('/trades?') ? rows : u.includes('123456789') ? { mid: '0.70' } : { mid: '0.5' } });
+  const { P } = mk({ fetch }); await P._t.pmPoll(); const L = P.list().filter(x => x.kind === 'predict');
+  assert.equal(L.length, 2); const b = L.find(x => x.side === 'buy'), s = L.find(x => x.side === 'sell');
+  assert.equal(b.name, 'mira'); assert.equal(b.sym, 'Yes'); assert.ok(Math.abs(b.usd - 1860) < 1e-9); assert.ok(Math.abs(b.pnl.usd - 240) < 1e-6); assert.equal(s.pnl, null); assert.equal(s.name, 'Ben');
+});

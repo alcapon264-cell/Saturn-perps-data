@@ -5,7 +5,8 @@ import { MARKET_KEYS, MARKETS, MARKET_META, SOURCE, VIEW_SOURCE, VIEW_MARKET_TAB
 import { createHlWsFeed } from './hl-ws.js';
 import { createTokLive } from './tok-live.js';
 import { createTokMeta } from './tok-meta.js';
-import { createStocks } from './stocks.js';
+import { createStocks, STOCKS } from './stocks.js';
+import { createPulseActivity } from './pulse-act.js';
 import { createMetrics } from './metrics.js';
 import { createLimiter, clientIp } from './limits.js';
 import { createStore } from './store.js';
@@ -183,6 +184,11 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
   const tokLiveRef = { v: null };
   const stocks = stocksRef.v = createStocks({ fetchImpl: iconFetchImpl, now, keyHeader: cfg.jupiterKeyHeader, key: cfg.jupiterKey, log, setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl });
   const tokMeta = createTokMeta({ fetchImpl: viewFetchImpl, now, tok: () => tokLiveRef.v });
+  /* r224 Pulse activity (perps / stocks / predictions big trades). PULSE_ACT=0 turns it off. */
+  const pulseAct = WebSocketClient && process.env.PULSE_ACT !== '0' ? createPulseActivity({ WebSocketImpl: WebSocketClient, fetchImpl: pmFetchImpl || viewFetchImpl, now, log,
+    setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl,
+    mainCoins: [...new Set(['BTC', 'ETH', 'SOL', ...Object.values(VIEW_MARKET_TABLE).filter(t => t.dex === '').map(t => t.venueCoins[0])])],
+    stockCoins: [...new Set([...Object.values(VIEW_MARKET_TABLE).filter(t => t.dex === 'xyz').map(t => t.venueCoins[0]), ...STOCKS.filter(x => x[1] === 'equity').map(x => 'xyz:' + x[0])])] }) : null;
   const handler = createHttpHandler({
     cfg, store: readStore, limiter, now, metrics, gateway, hlGateway, pyth, pm, pmWallet, pmTrade, isShuttingDown: () => shuttingDown,
     livePx: () => (now() - pxLive.at <= 5000 ? { at: pxLive.at, prices: pxLive.m, source: 'hyperliquid:allMids' } : null),
@@ -202,6 +208,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
       return { ok: dbOk && ready && !shuttingDown, service: 'saturn-perps-data', ready };
     },
     /* PROTECTED (bearer token, disabled when STATUS_TOKEN is unset): the detailed operational view. */
+    pulseApi: pulseAct ? async q => { const since = Math.max(0, Number(q.get('since')) || 0); return [200, { ok: true, at: now(), items: pulseAct.list({ since }) }]; } : null,
     stocksApi: async () => { const r = await stocks.get(); return [r.ok ? 200 : 503, r]; },
     tokApi: async (path, q) => {
       const tl = tokLiveRef.v; if (!tl) return [503, { ok: false, error: 'unavailable' }];
@@ -219,7 +226,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
     getStatus: async () => {
       let dbOk = false; try { dbOk = await store.ping(); } catch { dbOk = false; }
       return { ok: dbOk && ready && !shuttingDown, service: 'saturn-perps-data', version: 1, commit: cfg.buildCommit || null, epoch, serverTime: Math.floor(now() / 1000), uptimeSec: Math.floor((now() - startedAt) / 1000), source: SOURCE,
-        ready, leader, db: { ok: dbOk }, lastInitError, recorder: recorder.summary(), view: { enabled: view.enabled, markets: view.KEYS, hlWs: hlWs ? hlWs.stats() : null, verification: view.Q, recorder: view.recorder.summary() }, ws: hub.stats(),
+        ready, leader, db: { ok: dbOk }, lastInitError, recorder: recorder.summary(), view: { enabled: view.enabled, markets: view.KEYS, hlWs: hlWs ? hlWs.stats() : null, verification: view.Q, recorder: view.recorder.summary() }, ws: hub.stats(), pulseAct: pulseAct ? pulseAct.stats() : null,
         thresholds: { intervalSec: cfg.intervalSec, coverageMin: cfg.coverageMin, jumpPct: cfg.jumpPct, jumpConfirm: cfg.jumpConfirm }, metrics: metrics.snapshot() };
     }
   });
@@ -294,6 +301,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
   async function start({ port = cfg.port, host = '0.0.0.0' } = {}) {
     await new Promise(r => server.listen(port, host, r));
     if (tokLive) tokLive.start();
+    if (pulseAct) pulseAct.start();
     log('listening on ' + server.address().port);
     await initWithRetry();
     every(() => ready && becomeLeader(), 15000);
@@ -307,7 +315,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
   async function shutdown() {
     if (shuttingDown) return; shuttingDown = true;
     timers.forEach(t => clearIntervalImpl(t)); if (initTimer) clearTimeoutImpl(initTimer);
-    await recorder.stop().catch(() => {}); await view.stopLeader().catch(() => {}); try { hlWs && hlWs.stop(); } catch {} try { tokLive && tokLive.stop(); } catch {} try { stocks.stop(); } catch {} if (liveTimer) clearIntervalImpl(liveTimer);
+    await recorder.stop().catch(() => {}); await view.stopLeader().catch(() => {}); try { hlWs && hlWs.stop(); } catch {} try { tokLive && tokLive.stop(); } catch {} try { pulseAct && pulseAct.stop(); } catch {} try { stocks.stop(); } catch {} if (liveTimer) clearIntervalImpl(liveTimer);
     hub.closeAll();
     await new Promise(r => server.close(() => r()));
     await db.close().catch(() => {}); if (readerDb) await readerDb.close().catch(() => {});

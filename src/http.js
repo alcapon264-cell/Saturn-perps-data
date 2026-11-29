@@ -7,7 +7,7 @@ import { clientIp } from './limits.js';
 
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
-export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null }) {
+export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null, pulseApi = null }) {
   const cache = new Map(); /* key -> {at, v} ; plus in-flight de-duplication */
   const inflight = new Map();
   async function cached(key, ttlMs, fn) {
@@ -74,6 +74,12 @@ export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth
       }
 
       /* r166 trader activity recorded from the live stream + token names/pictures (src/tok-live.js, src/tok-meta.js). Read-only. */
+      /* r224 Pulse activity: big public perps / stocks / prediction trades (src/pulse-act.js). Read-only. */
+      if (pulseApi && path === '/v1/pulse/activity') {
+        if (limiter(ip + '|pulse-act', 60)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' });
+        const [code, body] = await pulseApi(q);
+        return send(res, code, body, { ...cors, 'cache-control': 'no-store' });
+      }
       if (stocksApi && path === '/v1/stocks') {
         if (limiter(ip + '|stocks', 120)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' });
         const [code, body] = await stocksApi();
