@@ -1,3 +1,4 @@
+import { pmRows, pmRow } from './pm-v2.js';
 /* Pulse trader profile for the 0x traders on Pulse (Hyperliquid perps / stocks, Polymarket predictions). READ-ONLY, public data only.
  *   Hyperliquid: info API  clearinghouseState (balance, open positions, leverage, funding)  +  userFills (the trader's own fills -> realized P&L, win rate, trades)
  *   Polymarket:  data-api  /value, /positions, /closed-positions
@@ -7,7 +8,7 @@ const num = v => { if (v === null || v === undefined || v === '') return null; c
 const clean = (v, n) => typeof v === 'string' ? v.replace(/[\u0000-\u001f<>]/g, '').slice(0, n) : '';
 const DAY = 86400000;
 
-export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now, hlBase = 'https://api.hyperliquid.xyz', pmData = 'https://data-api.polymarket.com', ttlMs = 30000, timeoutMs = 8000 } = {}) {
+export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now, hlBase = 'https://api.hyperliquid.xyz', pmData = 'https://data-api.polymarket.com/v2', ttlMs = 30000, timeoutMs = 8000 } = {}) {
   const cache = new Map(), inflight = new Map();
   async function hlPost(body) { const r = await fetchImpl(hlBase + '/info', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined }); if (!r.ok) throw new Error('hl ' + r.status); return r.json(); }
   async function pmGet(path) { const r = await fetchImpl(pmData + path, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined }); if (!r.ok) throw new Error('pm ' + r.status); return r.json(); }
@@ -37,11 +38,11 @@ export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now
       stats: fills ? fillStats(fills, t) : null, at: t };
   }
   async function pm(addr) {
-    const [val, open, closed] = await Promise.all([pmGet('/value?user=' + addr).catch(() => null), pmGet('/positions?user=' + addr + '&sizeThreshold=0&limit=50').catch(() => null), pmGet('/closed-positions?user=' + addr + '&limit=50').catch(() => null)]);
+    const [val, open, closed] = await Promise.all([pmGet('/value?user=' + addr).catch(() => null), pmGet('/positions?user=' + addr + '&limit=50').catch(() => null), pmGet('/positions?user=' + addr + '&status=CLOSED&limit=50').catch(() => null)]);
     if (open === null && val === null) throw new Error('pm unavailable');
-    const op = (Array.isArray(open) ? open : []).filter(x => num(x.size) > 0).map(x => ({ title: clean(x.title, 120), outcome: clean(x.outcome, 24), size: num(x.size), avg: num(x.avgPrice), cur: num(x.curPrice), value: num(x.currentValue), cost: num(x.initialValue), pnl: num(x.cashPnl), pct: num(x.percentPnl) }));
-    const cl = (Array.isArray(closed) ? closed : []).map(x => ({ title: clean(x.title, 120), outcome: clean(x.outcome, 24), avg: num(x.avgPrice), pnl: num(x.realizedPnl), at: num(x.timestamp) })).filter(x => x.pnl !== null);
-    const v = Array.isArray(val) ? num(val[0] && val[0].value) : num(val && val.value);
+    const op = pmRows(open).map(pmRow).filter(x => num(x.size) > 0).map(x => ({ title: clean(x.title, 120), outcome: clean(x.outcome, 24), size: num(x.size), avg: num(x.avgPrice), cur: num(x.curPrice), value: num(x.currentValue), cost: num(x.initialValue), pnl: num(x.cashPnl), pct: num(x.percentPnl) }));
+    const cl = pmRows(closed).map(pmRow).map(x => ({ title: clean(x.title, 120), outcome: clean(x.outcome, 24), avg: num(x.avgPrice), pnl: num(x.realizedPnl), at: num(x.timestamp) })).filter(x => x.pnl !== null);
+    const vr = pmRows(val); const v = vr.length ? num(vr[0] && vr[0].value) : num(val && val.value);
     return { ok: true, venue: 'polymarket', addr, balance: v, openPnl: op.length && op.every(p => p.pnl !== null) ? op.reduce((a, p) => a + p.pnl, 0) : null, positions: op,
       stats: closed === null ? null : { windowDays: null, trades: cl.length, closes: cl.length, wins: cl.filter(x => x.pnl > 0).length, winRate: cl.length ? cl.filter(x => x.pnl > 0).length / cl.length * 100 : null, realized: cl.length ? cl.reduce((a, x) => a + x.pnl, 0) : null, curve: [], recent: cl.slice(0, 12), covers: 'closed positions on record' }, at: now() };
   }

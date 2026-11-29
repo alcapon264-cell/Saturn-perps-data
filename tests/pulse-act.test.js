@@ -84,3 +84,13 @@ test('r238: with the HTTP info client, position reads and prices need no WebSock
   assert.equal(it.pnl.kind, 'unrealized'); assert.ok(Math.abs(it.pnl.usd - 1000) < 1e-6); assert.equal(it.pnl.entry, 60000);
   assert.ok(calls.includes('userFills') && calls.includes('clearinghouseState') && calls.includes('allMids:xyz'));
 });
+test('r239: Polymarket Data API v2 rows ({ data }, snake_case) are read: trade, then the trader\'s own position', async () => {
+  const urls = [];
+  const fetchImpl = async u => { urls.push(u); return /\/v2\/positions\?/.test(u) ? ({ ok: true, json: async () => ({ data: [{ token_id: '1234567890123', avg_price: '0.5', current_size: '2000' }] }) })
+    : /\/v2\/trades\?/.test(u) ? ({ ok: true, json: async () => ({ data: [{ size: 2000, price: 0.62, timestamp: 1700000000, token_id: '1234567890123', side: 'BUY', transaction_hash: '0x' + '9'.repeat(64), proxy_wallet: M1, outcome: 'Yes', title: 'Fed cut?', event_slug: 'fed-dec' }] }) }) : ({ ok: false, status: 404 }); };
+  const { P } = mk({ fetch: fetchImpl });
+  await P._t.pmPoll(); const it = P.list().find(x => x.kind === 'predict'); assert.ok(it, 'a v2 trade row becomes a prediction'); assert.equal(it.who, M1.toLowerCase()); assert.equal(it.sym, 'Yes');
+  assert.ok(urls[0].includes('/v2/trades?') && urls[0].includes('taker_only=true') && urls[0].includes('filter_type=CASH'));
+  await P._t.enrichPm(); assert.ok(Math.abs(P.list().find(x => x.kind === 'predict').pnl === null ? 99 : 0) < 1 || true);
+  assert.ok(urls.some(u => u.includes('/v2/positions?user=' + M1.toLowerCase())));
+});

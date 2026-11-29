@@ -28,7 +28,7 @@ test('cached 30 s, concurrent calls share one lookup, bad input and failures nev
   const bad = createPulseTrader({ fetchImpl: async () => ({ ok: false, status: 500 }), now: () => NOW }); const [c, r] = await bad.get(A, 'hl'); assert.equal(c, 502); assert.equal(r.ok, false); assert.ok(!('balance' in r));
 });
 test('Polymarket trader: value, open positions with their own P&L, closed positions for the stats', async () => {
-  const f = async url => /\/value/.test(url) ? J([{ user: A, value: 321.5 }]) : /closed-positions/.test(url) ? J([{ title: 'Q1', outcome: 'Yes', avgPrice: .4, realizedPnl: 50, timestamp: 5 }, { title: 'Q2', outcome: 'No', avgPrice: .6, realizedPnl: -20, timestamp: 4 }])
+  const f = async url => /\/value/.test(url) ? J([{ user: A, value: 321.5 }]) : /status=CLOSED/.test(url) ? J([{ title: 'Q1', outcome: 'Yes', avgPrice: .4, realizedPnl: 50, timestamp: 5 }, { title: 'Q2', outcome: 'No', avgPrice: .6, realizedPnl: -20, timestamp: 4 }])
     : J([{ title: 'Fed cut?', outcome: 'Yes', size: 100, avgPrice: .5, curPrice: .6, currentValue: 60, initialValue: 50, cashPnl: 10, percentPnl: 20 }, { title: 'gone', outcome: 'No', size: 0 }]);
   const T = createPulseTrader({ fetchImpl: f, now: () => NOW }); const [code, r] = await T.get(A, 'pm'); assert.equal(code, 200);
   assert.equal(r.balance, 321.5); assert.equal(r.positions.length, 1); assert.equal(r.positions[0].pnl, 10); assert.equal(r.openPnl, 10); assert.equal(r.stats.trades, 2); assert.equal(r.stats.wins, 1); assert.equal(r.stats.realized, 30); assert.equal(r.stats.winRate, 50);

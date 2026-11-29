@@ -35,8 +35,8 @@ test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the
   assert.ok(!/'POST'|\/order|privateKey|signTyped|POLY_API_KEY|builder_secret|BUILDER_/i.test(pmCode), 'no trading in the read-only Prediction module');
   /* r224: Pulse activity is read-only: GETs to two fixed Polymarket paths; its Hyperliquid WebSocket only subscribes (allMids/trades) and posts two info reads */
   { const pa = prod['src/pulse-act.js'], pac = pa.replace(/\/\*[\s\S]*?\*\//g, '');
-    assert.match(pa, /const PM_DATA = 'https:\/\/data-api\.polymarket\.com', PM_CLOB = 'https:\/\/clob\.polymarket\.com';/); assert.match(pa, /export const PA_HL_WS = 'wss:\/\/api\.hyperliquid\.xyz\/ws';/);
-    assert.deepEqual([...pac.matchAll(/getJson\(([^)]+)\)/g)].map(m => m[1].trim()).filter(x => x !== 'u'), ["PM_DATA + '/trades?limit=100&takerOnly=true&filterType=CASH&filterAmount=' + minPm", "PM_CLOB + '/midpoint?token_id=' + t", "PM_DATA + '/positions?user=' + it.who + '&sizeThreshold=0&limit=100'"]);
+    assert.match(pa, /const PM_DATA = 'https:\/\/data-api\.polymarket\.com\/v2', PM_CLOB = 'https:\/\/clob\.polymarket\.com';/); assert.match(pa, /export const PA_HL_WS = 'wss:\/\/api\.hyperliquid\.xyz\/ws';/);
+    assert.deepEqual([...pac.matchAll(/getJson\(([^)]+)\)/g)].map(m => m[1].trim()).filter(x => x !== 'u'), ["PM_DATA + '/trades?limit=100&taker_only=true&filter_type=CASH&filter_amount=' + minPm", "PM_CLOB + '/midpoint?token_id=' + t", "PM_DATA + '/positions?user=' + it.who + '&limit=100'"]);
     assert.deepEqual([...pac.matchAll(/\{ type: '(\w+)', user: it\.who/g)].map(m => m[1]).sort(), ['clearinghouseState', 'clearinghouseState', 'userFills']);
     assert.ok(!/'POST'|method: 'POST'/.test(pac) && !/privateKey|\bsign\w*\(|exchange/i.test(pac), 'pulse-act never trades or signs (its only WebSocket "post" is an info read)'); }
   /* r232: the trader profile only reads public exchange data: info reads on Hyperliquid (userFills / clearinghouseState / portfolio), GETs on Polymarket's data API; it never trades or signs */
@@ -79,10 +79,10 @@ test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the
     const code = t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
       /* r143 read-only exceptions, exact strings only: Data API positions lookup (pm-data.js) and Polymarket bridge deposit ADDRESSES (pm-trade.js) */
       .replace(f === 'src/pm-data.js' ? /'\/v2\/positions\?user=' |path === '\/v1\/pm\/positions'/g : /^\b$/, '')
-      .replace(f === 'src/pulse-act.js' ? /'\/trades\?limit=100&takerOnly=true&filterType=CASH&filterAmount='/g : /^\b$/, '')
+      .replace(f === 'src/pulse-act.js' ? /'\/trades\?limit=100&taker_only=true&filter_type=CASH&filter_amount='/g : /^\b$/, '')
       /* r232 read-only public lookups for a trader's profile and a prediction's position: exact path strings only, GET, no keys */
-      .replace(f === 'src/pulse-act.js' ? /'\/positions\?user=' |'&sizeThreshold=0&limit=100'/g : /^\b$/, '')
-      .replace(f === 'src/pulse-trader.js' ? /'\/(closed-positions|positions|value|trades)\?user='/g : /^\b$/, '')
+      .replace(f === 'src/pulse-act.js' ? /'\/positions\?user=' |'&limit=100'/g : /^\b$/, '')
+      .replace(f === 'src/pulse-trader.js' ? /'\/(positions|value|trades)\?user='|'&status=CLOSED&limit=50'|'&limit=50'/g : /^\b$/, '')
       .replace(f === 'src/pm-trade.js' ? /PMX\.bridge \+ '\/deposit'|path === '\/v1\/pm\/x\/bridge-deposit'|\/v1\/pm\/x\/bridge-deposit/g : /^\b$/, '');
     if (!['src/jupiter.js', 'src/gateway.js', 'src/perps-program.js'].includes(f) && !/live-check/.test(f)) assert.ok(!/\/(orders?|positions?|trades?|swap|increase|decrease|close|limit|deposit|withdraw|transfer)\b/i.test(code), f + ' references a trading endpoint outside the gateway');
     if (f === 'src/vendor/hlsign.mjs') continue;   /* r128 vendored audited crypto (pinned by hash below); the relay uses it only to RECOVER signers */

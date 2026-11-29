@@ -1,3 +1,4 @@
+import { pmRows, pmRow } from './pm-v2.js';
 import { classifyFills, unrealized } from './perp-pos.js';
 /* r224 Pulse activity: big public trades from Saturn's other markets, for the Pulse feed. READ-ONLY (no keys, no signing, no orders).
  * Perps  : Hyperliquid main perps — public `trades` WebSocket. Fills of one taker order share a hash and are summed into one trade.
@@ -10,7 +11,7 @@ import { classifyFills, unrealized } from './perp-pos.js';
  *          Unknown open/close -> the fill vs the mid now ("since this trade"). Polymarket buys -> shares x (mid now - price). Sells -> none.
  * Fixed hosts only. */
 export const PA_HL_WS = 'wss://api.hyperliquid.xyz/ws';
-const PM_DATA = 'https://data-api.polymarket.com', PM_CLOB = 'https://clob.polymarket.com';
+const PM_DATA = 'https://data-api.polymarket.com/v2', PM_CLOB = 'https://clob.polymarket.com';
 const B58A = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 export function b58hex(hex) {   /* 32-byte tx hash -> base58 id (Pulse's comment rooms use base58 keys) */
   if (typeof hex !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(hex)) return null;
@@ -136,8 +137,8 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   async function getJson(u) { const r = await fetchImpl(u, { headers: { accept: 'application/json' } }); if (!r.ok) throw new Error('http ' + r.status); return r.json(); }
   async function pmPoll() {
     try {
-      const j = await getJson(PM_DATA + '/trades?limit=100&takerOnly=true&filterType=CASH&filterAmount=' + minPm);
-      const rows = Array.isArray(j) ? j : [];
+      const j = await getJson(PM_DATA + '/trades?limit=100&taker_only=true&filter_type=CASH&filter_amount=' + minPm);
+      const rows = pmRows(j).map(pmRow);
       for (const x of rows) {
         const size = num(x.size), price = num(x.price), ts = num(x.timestamp), tok = typeof x.asset === 'string' && /^\d{6,90}$/.test(x.asset) ? x.asset : null;
         if (!(size > 0) || !(price > 0 && price < 1) || !(ts > 0) || !tok || (x.side !== 'BUY' && x.side !== 'SELL')) continue;
@@ -161,8 +162,8 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
     while (pmq.length && now() - pmq[0].at > 900000) pmq.shift();
     const it = pmq.sort((a, b) => b.usd - a.usd).shift(); if (!it) return false;
     try {
-      const rows = await getJson(PM_DATA + '/positions?user=' + it.who + '&sizeThreshold=0&limit=100');
-      const p = (Array.isArray(rows) ? rows : []).find(x => x && String(x.asset) === it.token); const avg = p ? num(p.avgPrice) : null, size = p ? num(p.size) : null;
+      const rows = pmRows(await getJson(PM_DATA + '/positions?user=' + it.who + '&limit=100')).map(pmRow);
+      const p = rows.find(x => x && String(x.asset) === it.token); const avg = p ? num(p.avgPrice) : null, size = p ? num(p.size) : null;
       if (avg > 0 && avg < 1 && size >= 0) it.pos = { avg, size };
     } catch { stats.pmErr++; }
     it.enr = 1; return true;
