@@ -40,7 +40,10 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   const hooked = new Set();
   /* r230: every verified trade of at least hookMin USD (default $500) is offered once to the Pulse publishing queue, also the ones below the old list floors.
    * view() gives the row as Pulse shows it (with its P&L at that moment), so what is published is what the data says when the cycle runs. */
-  function hook(it) { if (!onTrade || !(it.usd >= hookMin) || hooked.has(it.id)) return; hooked.add(it.id); if (hooked.size > 20000) hooked.delete(hooked.keys().next().value); try { onTrade(it, () => ({ ...it, pnl: pnl(it) })); } catch {} }
+  const recentTr = new Map();   /* r234: the same trader repeating the same trade (bots slicing one order) is one event, not a flood */
+  function hook(it) { if (!onTrade || !(it.usd >= hookMin) || hooked.has(it.id)) return;
+    { const k = it.who + '|' + (it.coin || it.sym) + '|' + it.side, last = recentTr.get(k), t = now(); if (last && t - last < 20 * 60000) return; recentTr.set(k, t); if (recentTr.size > 5000) recentTr.delete(recentTr.keys().next().value); }
+    hooked.add(it.id); if (hooked.size > 20000) hooked.delete(hooked.keys().next().value); try { onTrade(it, () => ({ ...it, pnl: pnl(it) })); } catch {} }
   function add(it) { hook(it); if (byId.has(it.id)) return; byId.set(it.id, it);
      items.unshift(it); items.sort((a, b) => b.at - a.at); while (items.length > maxItems) byId.delete(items.pop().id); }
 
@@ -106,7 +109,7 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
     if (!c) { stats.enrichFail++; return; }
     it.act = c.act; it.dir = c.dir; it.fee = c.fee; it.startPos = c.start; it.endPos = c.end;
     if (c.closing && c.net !== null) { it.closedPnl = c.net; it.grossPnl = c.closedPnl; it.entryPx = c.entryPx; }
-    stats.enrichOk++;
+    stats.enrichOk++; it.enr = 1;
     if (c.end !== 0) {                                  /* a position remains: read it (size, entry, leverage, funding) for its own unrealized P&L */
       const q = await post(isStock(it.coin) ? { type: 'clearinghouseState', user: it.who, dex: 'xyz' } : { type: 'clearinghouseState', user: it.who });
       const ap = q && q.payload && q.payload.data && Array.isArray(q.payload.data.assetPositions) ? q.payload.data.assetPositions : [];
@@ -176,7 +179,7 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   return Object.freeze({
     start() { if (running) return; running = true; connect();
       hb = setIntervalImpl(() => { if (ws && open) { if (now() - lastMsg > 70000) { try { ws.close(); } catch {} } else try { ws.send('{"method":"ping"}'); } catch {} } }, 30000);
-      flushTimer = setIntervalImpl(flush, 1000); enTimer = setIntervalImpl(() => { (queue.length ? enrichOne() : enrichPm()).catch(() => {}); }, 4000);
+      flushTimer = setIntervalImpl(flush, 1000); enTimer = setIntervalImpl(() => { (queue.length ? enrichOne() : enrichPm()).catch(() => {}); }, 1500);   /* r234: trades arrive faster than one read per 4 s, so most published rows never got their position */
       pmTimer = setIntervalImpl(() => { pmPoll().catch(() => {}); }, 20000); pmPoll().catch(() => {});
       for (const x of [hb, flushTimer, enTimer, pmTimer]) if (x && x.unref) x.unref(); },
     stop() { running = false; for (const x of [hb, flushTimer, enTimer, pmTimer]) if (x) clearIntervalImpl(x); if (rt) clearTimeoutImpl(rt); rt = null; const s = ws; ws = null; try { s && s.close(); } catch {} },
