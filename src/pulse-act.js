@@ -28,7 +28,7 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   const agg = new Map();             /* hash -> pending fill group */
   const pmMid = new Map();           /* token -> {mid, at} */
   const queue = [];                  /* enrichment */
-  let ws = null, open = false, retry = 1000, rt = null, hb = null, lastMsg = 0, postId = 1, running = false, pmTimer = null, enTimer = null, flushTimer = null;
+  let ws = null, open = false, openAt = 0, closeLogs = 0, errLogs = 0, retry = 1000, rt = null, hb = null, lastMsg = 0, postId = 1, running = false, pmTimer = null, enTimer = null, flushTimer = null;
   const pend = new Map();            /* post id -> resolve */
   const stats = { hlMsgs: 0, fills: 0, perps: 0, stocks: 0, pm: 0, enrichOk: 0, enrichFail: 0, pmErr: 0, lastErr: null };
   const main = [...new Set(mainCoins)].filter(c => COIN.test(c) && !c.includes(':')).slice(0, 80);
@@ -43,13 +43,13 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
     let s; try { s = new WebSocketImpl(PA_HL_WS); } catch (e) { stats.lastErr = String(e && e.message || e).slice(0, 80); schedule(); return; }
     ws = s; open = false;
     const on = (ev, f) => { if (typeof s.on === 'function') s.on(ev, f); else s.addEventListener(ev, f); };
-    on('open', () => { if (ws !== s) return; open = true; retry = 1000; lastMsg = now();
+    on('open', () => { if (ws !== s) return; open = true; openAt = now(); lastMsg = now();   /* r227: retry is no longer reset on open (a socket that is closed straight after opening looped every ~1.7 s); it resets once the socket has stayed up */
       const sub = x => { try { s.send(JSON.stringify({ method: 'subscribe', subscription: x })); } catch {} };
       sub({ type: 'allMids' }); if (stk.length) sub({ type: 'allMids', dex: 'xyz' });
       for (const c of main) sub({ type: 'trades', coin: c }); for (const c of stk) sub({ type: 'trades', coin: c });
       log('pulse-act: hl open', main.length + '+' + stk.length + ' coins'); });
-    on('message', ev => { if (ws !== s) return; lastMsg = now(); stats.hlMsgs++; handle(typeof ev === 'object' && ev && 'data' in ev && !(ev instanceof Uint8Array) ? ev.data : ev); });
-    on('close', () => { if (ws !== s) return; ws = null; open = false; for (const r of pend.values()) r(null); pend.clear(); schedule(); });
+    on('message', ev => { if (ws !== s) return; lastMsg = now(); stats.hlMsgs++; if (errLogs < 5) { try { const t = typeof ev === 'string' ? ev : (ev && typeof ev.data === 'string' ? ev.data : ''); if (t.length < 600 && /"channel"\s*:\s*"error"/.test(t)) { errLogs++; log('pulse-act: hl error ' + t.slice(0, 200)); } } catch {} } handle(typeof ev === 'object' && ev && 'data' in ev && !(ev instanceof Uint8Array) ? ev.data : ev); });
+    on('close', (c, rsn) => { if (ws !== s) return; if (openAt && now() - openAt > 20000) retry = 1000; if (closeLogs++ < 5) { try { log('pulse-act: hl closed code=' + (typeof c === 'number' ? c : (c && c.code)) + ' after ' + (openAt ? now() - openAt : 0) + 'ms ' + String(rsn && rsn.toString ? rsn.toString() : (c && c.reason) || '').slice(0, 80)); } catch {} } ws = null; open = false; openAt = 0; for (const r of pend.values()) r(null); pend.clear(); schedule(); });
     on('error', e => { stats.lastErr = String(e && (e.message || e.type) || 'error').slice(0, 80); try { s.close(); } catch {} });
   }
   function schedule() { if (!running || rt) return; const w = retry; retry = Math.min(60000, retry * 2); rt = setTimeoutImpl(() => { rt = null; connect(); }, w); }
