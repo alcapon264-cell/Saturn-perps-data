@@ -32,7 +32,7 @@ import { createPmWalletVerifier } from './pm-wallet.js';
 import { createPmTrade } from './pm-trade.js';
 import { createHlGateway } from './hl-exec.js';
 
-export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fetch, iconFetchImpl = fetchImpl, viewFetchImpl = fetchImpl, hlFetchImpl = null, pythFetchImpl = null, pmFetchImpl = null, WebSocketServer, WebSocketClient = null, hlWsUrl = undefined, tokLiveUrls = undefined, migrationFiles = [], now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, rand = Math.random, taps = {}, log = (...a) => console.log('[saturn-perps-data]', ...a), jupiterBase } = {}) {
+export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl = globalThis.fetch, iconFetchImpl = fetchImpl, viewFetchImpl = fetchImpl, hlFetchImpl = null, pythFetchImpl = null, pmFetchImpl = null, WebSocketServer, WebSocketClient = null, hlWsUrl = undefined, tokLiveUrls = undefined, migrationFiles = [], now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, rand = Math.random, taps = {}, log = (...a) => console.log('[saturn-perps-data]', ...a), jupiterBase } = {}) {
   const metrics = createMetrics();
   const store = createStore(db);
   const readStore = createStore(readerDb || db);
@@ -100,10 +100,12 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
       return null; } });
   async function viewSnapshot(m) { const rows = await view.marketsView(); const r = rows.find(x => x.market === m); return r ? { market: m, price: r.price, observedAt: r.observedAt, ageMs: r.ageMs, state: r.state } : null; }
   const engine = createCandleEngine({ store, cfg, now, metrics, onCandle: (m, k) => hub.publishCandle(m, k) });
+  /* r280 at most 3 candle updates talk to Postgres at once (the pool is small and the free database is CPU-capped); the rest wait their turn, none are dropped */
+  const candleGate = (() => { let act = 0; const q = []; const pump = () => { while (act < 3 && q.length) { const j = q.shift(); act++; Promise.resolve().then(j.fn).then(j.ok, j.no).finally(() => { act--; pump(); }); } }; return fn => new Promise((ok, no) => { q.push({ fn, ok, no }); pump(); }); })();
   const recorder = createRecorder({
     jupiter, store, cfg, now, setTimeoutImpl, clearTimeoutImpl, rand, metrics, log,
     onTick: t => { hub.publishTick(t); taps.tick?.(t); },
-    onObservationStored: (m, t) => engine.onObservation(m, t),
+    onObservationStored: (m, t) => candleGate(() => engine.onObservation(m, t)),
     onStateChange: (m, st) => { const age = recorder.summary().markets[m].ageMs; hub.publishStatus(m, st, age); taps.status?.(m, st, age); }
   });
 
@@ -205,7 +207,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
   /* r231 Pulse trader profile (0x traders): public Hyperliquid / Polymarket data for one address, cached 30 s. PULSE_TRADER=0 turns it off. */
   const pulseTrader = process.env.PULSE_TRADER !== '0' ? createPulseTrader({ fetchImpl: pmFetchImpl || viewFetchImpl, now }) : null;
   /* r225 trading ledger: reads stored events; the historical sync only runs when LEDGER_RPC_URL (server-side, https) is set. Off by default. */
-  const ledgerStore = db ? createPgStore(db) : null, ledgerQueue = new Set(); let ledgerSync = null, ledgerTimer = null;
+  const ledgerStore = (ledgerDb || db) ? createPgStore(ledgerDb || db) : null, ledgerQueue = new Set(); let ledgerSync = null, ledgerTimer = null;
   const ledgerRpcUrl = (cfg.ledgerRpcUrl || process.env.LEDGER_RPC_URL || '').trim();
   let ledgerRpc = null;
   if (ledgerStore && ledgerRpcUrl) { try { ledgerRpc = createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }); ledgerSync = createLedgerSync({ store: ledgerStore, rpc: ledgerRpc, log }); } catch (e) { log('ledger disabled:', e.message); } }
@@ -352,7 +354,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
     await recorder.stop().catch(() => {}); await view.stopLeader().catch(() => {}); try { hlWs && hlWs.stop(); } catch {} try { tokLive && tokLive.stop(); } catch {} try { pulseAct && pulseAct.stop(); } catch {} try { pulseQueue && pulseQueue.stop(); } catch {} if (ledgerTimer) clearIntervalImpl(ledgerTimer); try { stocks.stop(); } catch {} if (liveTimer) clearIntervalImpl(liveTimer);
     hub.closeAll();
     await new Promise(r => server.close(() => r()));
-    await db.close().catch(() => {}); if (readerDb) await readerDb.close().catch(() => {});
+    await db.close().catch(() => {}); if (ledgerDb) await ledgerDb.close().catch(() => {}); if (readerDb) await readerDb.close().catch(() => {});
   }
 
   return { server, wss, start, shutdown, init, idle, retention, parts: { cfg, db, store, recorder, engine, hub, metrics, limiter, handler, gateway, hlGateway, icons, view, pm, hlWs, tokLive }, get leader() { return leader; }, get ready() { return ready; }, becomeLeader };

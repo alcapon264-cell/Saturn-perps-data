@@ -13,10 +13,12 @@ const [{ default: pg }, { WebSocketServer, WebSocket: WebSocketClient }] = await
 const ssl = process.env.PGSSL === 'require';
 const db = createPgDb({ Pool: pg.Pool, Client: pg.Client, connectionString: cfg.databaseUrl, ssl });
 const readerDb = cfg.readerDatabaseUrl ? createPgDb({ Pool: pg.Pool, Client: pg.Client, connectionString: cfg.readerDatabaseUrl, ssl }) : null;
+/* r280 the ledger gets its own small pool so candle/pulse writes cannot starve it (and it cannot starve them) */
+const ledgerDb = createPgDb({ Pool: pg.Pool, Client: pg.Client, connectionString: cfg.databaseUrl, ssl, max: 2, connectTimeoutMs: 15000 });
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations');
 const migrationFiles = readdirSync(dir).filter(f => f.endsWith('.sql')).map(name => ({ name, sql: readFileSync(path.join(dir, name), 'utf8') }));
 
-const app = createApp({ cfg, db, readerDb, WebSocketServer, WebSocketClient, migrationFiles });
+const app = createApp({ cfg, db, readerDb, ledgerDb, WebSocketServer, WebSocketClient, migrationFiles });
 app.start().catch(e => { console.error('[saturn-perps-data] startup_failed:', e && e.message); process.exit(1); });
 let stopping = false;
 const stop = () => { if (stopping) return; stopping = true; app.shutdown().finally(() => process.exit(0)); setTimeout(() => process.exit(1), 10000).unref(); };

@@ -8,9 +8,9 @@
 
 const LEADER_KEY = 7351001; /* arbitrary fixed int for pg_try_advisory_lock; unique to this service's database */
 
-export function createPgDb({ Pool, Client, connectionString, ssl = false, max = 5 }) {
+export function createPgDb({ Pool, Client, connectionString, ssl = false, max = 5, connectTimeoutMs = 5000 }) {
   const cfg = { connectionString, ssl: ssl ? { rejectUnauthorized: false } : undefined };
-  const pool = new Pool({ ...cfg, max, statement_timeout: 10000, connectionTimeoutMillis: 5000, idleTimeoutMillis: 30000 });
+  const pool = new Pool({ ...cfg, max, statement_timeout: 10000, connectionTimeoutMillis: connectTimeoutMs, idleTimeoutMillis: 30000 });
   pool.on('error', () => { /* idle client errors must not crash the process */ });
   let lockClient = null;
   return {
