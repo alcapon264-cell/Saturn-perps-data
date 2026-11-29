@@ -31,7 +31,7 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   const pmMid = new Map();           /* token -> {mid, at} */
   const queue = [];                  /* enrichment */
   const pmq = [];                    /* Polymarket position lookups */
-  let ws = null, open = false, openAt = 0, closeLogs = 0, errLogs = 0, retry = 1000, rt = null, hb = null, lastMsg = 0, postId = 1, running = false, pmTimer = null, enTimer = null, flushTimer = null, statTimer = null, midTimer = null;
+  let ws = null, open = false, openAt = 0, closeLogs = 0, errLogs = 0, retry = 1000, rt = null, hb = null, lastMsg = 0, postId = 1, running = false, pmTimer = null, enTimer = null, flushTimer = null, statTimer = null, midTimer = null, pmEnTimer = null;
   const pend = new Map();            /* post id -> resolve */
   const stats = { hlMsgs: 0, fills: 0, perps: 0, stocks: 0, pm: 0, enrichOk: 0, enrichFail: 0, pmErr: 0, lastErr: null };
   const main = [...new Set(mainCoins)].filter(c => COIN.test(c) && !c.includes(':')).slice(0, 80);
@@ -190,10 +190,10 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   return Object.freeze({
     start() { if (running) return; running = true; connect();
       hb = setIntervalImpl(() => { if (ws && open) { if (now() - lastMsg > 70000) { try { ws.close(); } catch {} } else try { ws.send('{"method":"ping"}'); } catch {} } }, 30000);
-      flushTimer = setIntervalImpl(flush, 1000); if (hlInfo) { midsPoll().catch(() => {}); midTimer = setIntervalImpl(() => { midsPoll().catch(() => {}); }, 20000); } statTimer = setIntervalImpl(() => { try { log('pulse-act: stats ' + JSON.stringify({ ...stats, hlInfoFail: typeof hlInfoFailRef === 'function' ? hlInfoFailRef() : null, items: items.length, queue: queue.length, mids: mids.size })); } catch {} }, 60000); enTimer = setIntervalImpl(() => { (queue.length ? enrichOne() : enrichPm()).catch(() => {}); }, 5000);   /* r241: 5 s (userFills weighs 20 of Hyperliquid's 1200 per minute per IP, shared with Saturn's other reads). r239: 3 s keeps userFills under Hyperliquid's per-IP weight limit; r234: trades arrive faster than one read per 4 s, so most published rows never got their position */
+      flushTimer = setIntervalImpl(flush, 1000); if (hlInfo) { midsPoll().catch(() => {}); midTimer = setIntervalImpl(() => { midsPoll().catch(() => {}); }, 20000); } statTimer = setIntervalImpl(() => { try { log('pulse-act: stats ' + JSON.stringify({ ...stats, hlInfoFail: typeof hlInfoFailRef === 'function' ? hlInfoFailRef() : null, items: items.length, queue: queue.length, mids: mids.size })); } catch {} }, 60000); enTimer = setIntervalImpl(() => { enrichOne().catch(() => {}); }, 5000); pmEnTimer = setIntervalImpl(() => { enrichPm().catch(() => {}); }, 1500);   /* r242: the Polymarket position lookup has its own clock (it never ran while Hyperliquid trades were waiting) */   /* r241: 5 s (userFills weighs 20 of Hyperliquid's 1200 per minute per IP, shared with Saturn's other reads). r239: 3 s keeps userFills under Hyperliquid's per-IP weight limit; r234: trades arrive faster than one read per 4 s, so most published rows never got their position */
       pmTimer = setIntervalImpl(() => { pmPoll().catch(() => {}); }, 20000); pmPoll().catch(() => {});
-      for (const x of [hb, flushTimer, statTimer, midTimer, enTimer, pmTimer]) if (x && x.unref) x.unref(); },
-    stop() { running = false; for (const x of [hb, flushTimer, statTimer, midTimer, enTimer, pmTimer]) if (x) clearIntervalImpl(x); if (rt) clearTimeoutImpl(rt); rt = null; const s = ws; ws = null; try { s && s.close(); } catch {} },
+      for (const x of [hb, flushTimer, statTimer, midTimer, enTimer, pmEnTimer, pmTimer]) if (x && x.unref) x.unref(); },
+    stop() { running = false; for (const x of [hb, flushTimer, statTimer, midTimer, enTimer, pmEnTimer, pmTimer]) if (x) clearIntervalImpl(x); if (rt) clearTimeoutImpl(rt); rt = null; const s = ws; ws = null; try { s && s.close(); } catch {} },
     list, stats: () => ({ ...stats, items: items.length, mids: mids.size, open, queue: queue.length }),
     _t: { fill, flush, handle, pmPoll, midsPoll, enrichOne, enrichPm, items, mids, pmMid, queue }
   });
