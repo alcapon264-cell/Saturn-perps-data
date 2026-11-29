@@ -21,7 +21,7 @@ test('Hyperliquid trader: balance, open positions (own entry, size, funding) and
   assert.equal(r.stats.realized, 400 - 3 + (-50 - 1) + (0 - 1), 'closed P&L minus all fees in the window'); assert.equal(r.stats.curve.length, 3);
   assert.ok(calls.every(c => c.user === A), 'only this address is asked for');
 });
-test('cached 30 s, concurrent calls share one lookup, bad input and failures never invent data', async () => {
+test('cached 8 s, concurrent calls share one lookup, bad input and failures never invent data', async () => {
   const calls = []; let t = NOW; const T = createPulseTrader({ fetchImpl: hlFetch(calls), now: () => t });
   await Promise.all([T.get(A, 'hl'), T.get(A, 'hl')]); const n = calls.length; await T.get(A, 'hl'); assert.equal(calls.length, n, 'cache'); t += 31000; await T.get(A, 'hl'); assert.ok(calls.length > n);
   assert.equal((await T.get('0x123', 'hl'))[0], 400); assert.equal((await T.get(A, 'x'))[0], 400); assert.equal((await T.get('', 'pm'))[0], 400);

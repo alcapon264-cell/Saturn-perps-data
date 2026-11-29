@@ -8,7 +8,7 @@ const num = v => { if (v === null || v === undefined || v === '') return null; c
 const clean = (v, n) => typeof v === 'string' ? v.replace(/[\u0000-\u001f<>]/g, '').slice(0, n) : '';
 const DAY = 86400000;
 
-export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now, hlBase = 'https://api.hyperliquid.xyz', pmData = 'https://data-api.polymarket.com/v2', ttlMs = 30000, timeoutMs = 8000 } = {}) {
+export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now, hlBase = 'https://api.hyperliquid.xyz', pmData = 'https://data-api.polymarket.com/v2', ttlMs = 8000, timeoutMs = 8000 } = {}) {
   const cache = new Map(), inflight = new Map();
   async function hlPost(body) { const r = await fetchImpl(hlBase + '/info', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined }); if (!r.ok) throw new Error('hl ' + r.status); return r.json(); }
   async function pmGet(path) { const r = await fetchImpl(pmData + path, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined }); if (!r.ok) throw new Error('pm ' + r.status); return r.json(); }
