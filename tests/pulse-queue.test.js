@@ -127,10 +127,20 @@ test('perps, stocks and predictions reach the queue with their own category, sym
   tick(3000); P._t.flush(); await P._t.pmPoll();
   assert.equal(P.list().filter(x => x.kind === 'perp').length, 0, 'the old list floor is unchanged');
   assert.equal(q.stats().queued, 3, 'perp $600, stock $1,000 and the $1,200 prediction; the $300 trade is not queued');
-  const posts = await q.runCycle(); assert.equal(posts.length, 3);
+  const first = await q.runCycle();
+  assert.deepEqual(first.map(p => p.cat).sort(), ['prediction', 'stock'], 'a perp waits until its action is verified from the exchange fills');
+  assert.equal(q.stats().queued, 1);
+  const fills = [{ coin: 'xyz:TSLA', hash: H2, dir: 'Close Short', closedPnl: '0' }, { coin: 'BTC', hash: H, dir: 'Open Long', closedPnl: '0' }];
+  const answered = new Set();
+  for (let i = 0; i < 2; i++) { const pr = P._t.enrichOne(); let done = false; pr.then(() => { done = true; });
+    for (let k = 0; k < 8 && !done; k++) { await new Promise(r => setImmediate(r)); const rq = sent.filter(x => x.method === 'post').pop(); if (!rq || answered.has(rq.id)) continue; answered.add(rq.id);
+      const t = rq.request.payload.type; ws.emit({ channel: 'post', data: { id: rq.id, response: { type: 'info', payload: t === 'userFills' ? { type: 'userFills', data: fills } : { type: 'clearinghouseState', data: { assetPositions: [] } } } } }); }
+    await pr; }
+  const second = await q.runCycle(); assert.deepEqual(second.map(p => p.cat), ['perp']);
+  const posts = [...first, ...second];
   const by = Object.fromEntries(posts.map(p => [p.cat, p.payload]));
   assert.deepEqual(Object.keys(by).sort(), ['perp', 'prediction', 'stock']);
-  assert.equal(by.perp.type, 'activity'); assert.equal(by.perp.item.sym, 'BTC'); assert.equal(by.perp.item.side, 'buy'); assert.equal(by.perp.cat, 'perp');
+  assert.equal(by.perp.type, 'activity'); assert.equal(by.perp.item.sym, 'BTC'); assert.equal(by.perp.item.side, 'buy'); assert.equal(by.perp.cat, 'perp'); assert.equal(by.perp.item.dir, 'Open Long', 'perp action verified from the fill');
   assert.equal(by.stock.item.sym, 'TSLA'); assert.equal(by.stock.item.side, 'sell');
   assert.equal(by.prediction.item.sym, 'Yes'); assert.equal(by.prediction.item.title, 'Fed cut in December?'); assert.equal(by.prediction.item.who, M1.toLowerCase());
   assert.ok(posts.every(p => p.payload.item.who && p.payload.item.sym && p.payload.item.usd > 0), 'no blank identity, symbol or size');
@@ -169,4 +179,11 @@ test('tokens: a $5 position reaching +$500 goes through the policy into the queu
   assert.ok(got.every(x => x.cat === 'token' && x.symbol === 'QCN'));
   assert.ok(got.find(x => x.type === 'milestone' && x.w === WS1) , 'the $5 wallet appears');
   cl.close(); T.stop(); cs.close(); await new Promise(r => { st.conns.forEach(c => c.terminate()); wss.close(r); });
+});
+
+test('an unverified perp expires after unverifiedMs and is never published without its action', async () => {
+  const { q, c } = mkq({ unverifiedMs: 600000 }); await q.start();
+  q.enqueue({ id: 'pa_x', cat: 'perp', cls: 'trade', mag: 900, at: c.now(), payload: { type: 'activity', item: { id: 'x', kind: 'perp', sym: 'BTC', dir: null } } });
+  assert.equal((await q.runCycle()).length, 0); assert.equal(q.stats().queued, 1);
+  c.tick(700000); assert.equal((await q.runCycle()).length, 0); assert.equal(q.stats().queued, 0); assert.equal(q.stats().expired, 1);
 });

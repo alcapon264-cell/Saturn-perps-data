@@ -54,8 +54,9 @@ export function createPgPulseStore(db) {
   };
 }
 
+const verified = e => e.cat !== 'perp' || !!(e.payload && e.payload.item && /^(Open|Close) (Long|Short)$/.test(e.payload.item.dir || ''));
 export function createPulseQueue({ store, now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, intervalMs = 180000, highIntervalMs = 300000, highBacklog = 40,
-  maxPerCycle = 3, maxAgeMs = 3 * 3600000, maxQueued = 5000, keepPublished = 400, onPublish = () => {}, log = () => {}, metrics = null } = {}) {
+  maxPerCycle = 3, unverifiedMs = 20 * 60000, maxAgeMs = 3 * 3600000, maxQueued = 5000, keepPublished = 400, onPublish = () => {}, log = () => {}, metrics = null } = {}) {
   const inc = n => { try { metrics?.inc(n); } catch {} };
   const Q = new Map();                    /* id -> event waiting */
   const PUB = new Map();                  /* id -> published post (newest last): also the duplicate guard and the replay for new clients */
@@ -93,12 +94,17 @@ export function createPulseQueue({ store, now = Date.now, setTimeoutImpl = setTi
     if (running) return []; running = true;
     try {
       const t = now(); stats.cycles++; lastCycleAt = t;
-      const dead = [];
-      for (const e of Q.values()) if (t - e.at > maxAgeMs) dead.push(e.id);
+      const dead = [], views = [];
+      /* what is published is the event as the data says now; a perp is only published once its action (Open/Close Long/Short) is verified from the exchange's own fills, otherwise it waits (and expires after unverifiedMs) */
+      for (const e of Q.values()) {
+        let v = e; if (e.refresh) { try { const f = e.refresh(); if (f && f.payload) v = { ...e, payload: f.payload, cls: f.cls || e.cls, mag: Number.isFinite(f.mag) ? f.mag : e.mag }; } catch {} }
+        const ok = verified(v);
+        if (t - e.at > (ok ? maxAgeMs : unverifiedMs)) dead.push(e.id); else if (ok) views.push(v);
+      }
       for (const id of dead) Q.delete(id);
       if (dead.length) { stats.expired += dead.length; await Promise.resolve(store.mark(dead, 'expired', null)).catch(() => {}); }
       for (let i = 0; i < 4 && (saving || unsaved.length); i++) await flushStore();   /* what is about to be published must exist in the store */
-      const cands = [...Q.values()].map(e => { if (e.refresh) { try { const f = e.refresh(); if (f && f.payload) return { ...e, payload: f.payload, cls: f.cls || e.cls, mag: Number.isFinite(f.mag) ? f.mag : e.mag }; } catch {} } return e; });
+      const cands = views;
       const pick = selectBatch(cands, { max: maxPerCycle });
       curInterval = highBacklog > 0 && Q.size - pick.length >= highBacklog ? highIntervalMs : intervalMs;
       if (!pick.length) { stats.empty++; return []; }

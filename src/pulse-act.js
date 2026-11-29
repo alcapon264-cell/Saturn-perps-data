@@ -84,7 +84,7 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
       const it = { id, kind: stock ? 'stock' : 'perp', at: g.t, who: g.taker, name: null, sym: stock ? g.coin.slice(4) : g.coin, coin: g.coin, side: g.side === 'B' ? 'buy' : 'sell',
         sz: g.sz, px: g.ntl / g.sz, usd: g.ntl, dir: null, lev: null, closedPnl: null, hash: g.hash, room: g.hash ? b58hex(g.hash) : null };
       if (g.ntl >= min) { add(it); stats[stock ? 'stocks' : 'perps']++; } else hook(it);
-      if (g.hash && queue.length < 40) queue.push(it);
+      if (g.hash && queue.length < 150) queue.push(it);
     }
   }
   function post(payload) {
@@ -93,7 +93,7 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
       setTimeoutImpl(() => { if (pend.has(id)) { pend.delete(id); res(null); } }, 8000); });
   }
   async function enrichOne() {
-    while (queue.length && now() - queue[0].at > 180000) queue.shift();
+    while (queue.length && now() - queue[0].at > 900000) queue.shift();
     const it = queue.sort((a, b) => b.usd - a.usd).shift(); if (!it) return;
     const r = await post({ type: 'userFills', user: it.who });
     const fills = r && r.payload && Array.isArray(r.payload.data) ? r.payload.data : null;
