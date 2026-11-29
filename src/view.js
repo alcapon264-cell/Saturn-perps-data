@@ -294,11 +294,11 @@ export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = global
       const ageMs = last ? Math.max(0, now() - last.t) : null, state = stateFromAge(ageMs);
       const qual = quality(m, q, st.rec);
       const show = qual.ok && !!last && state !== 'down';
-      const hist = show ? await history(m) : { state: 'collecting', hours: 0 };
-      const own = show ? await stats24h(m, hist) : null;
-      const s24 = own || (show ? await venueStats24h(m, q && q.coin, last.price) : null), vol = show ? venueVolume(q, last.price) : { volume24h: null, openInterest: null };
+      const hist = show ? await history(m).catch(() => ({ state: 'collecting', hours: 0 })) : { state: 'collecting', hours: 0 };
+      const own = show ? await stats24h(m, hist).catch(() => null) : null;
+      const s24 = own || (show ? await venueStats24h(m, q && q.coin, last.price).catch(() => null) : null), vol = show ? venueVolume(q, last.price) : { volume24h: null, openInterest: null };
       out.push({
-        icon: (await hasLogo(m)) ? '/v1/perps/logos/' + m : null,
+        icon: (await hasLogo(m).catch(() => false)) ? '/v1/perps/logos/' + m : null,
         market: m, price: show ? last.price : null, observedAt: show ? Math.floor(last.t / 1000) : null, ageMs: show ? ageMs : null, state: show ? state : 'unavailable',
         status: show ? 'ok' : (qual.reason || (last ? 'stale' : 'no_data')),
         symbol: m + '-PERP', mint: null, name: T(m).name, category: T(m).category, maxLeverage: null, executable: false, viewOnly: true,
