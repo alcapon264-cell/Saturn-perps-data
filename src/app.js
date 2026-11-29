@@ -7,6 +7,9 @@ import { createTokLive } from './tok-live.js';
 import { createTokMeta } from './tok-meta.js';
 import { createStocks, STOCKS } from './stocks.js';
 import { createPulseActivity } from './pulse-act.js';
+import { buildPositions, counts as ledgerCounts } from './ledger.js';
+import { createLedgerSync, createPgStore } from './ledger-sync.js';
+import { createSolRpc } from './ledger-rpc.js';
 import { createMetrics } from './metrics.js';
 import { createLimiter, clientIp } from './limits.js';
 import { createStore } from './store.js';
@@ -189,6 +192,10 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
     setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl,
     mainCoins: [...new Set(['BTC', 'ETH', 'SOL', ...Object.values(VIEW_MARKET_TABLE).filter(t => t.dex === '').map(t => t.venueCoins[0])])],
     stockCoins: [...new Set([...Object.values(VIEW_MARKET_TABLE).filter(t => t.dex === 'xyz').map(t => t.venueCoins[0]), ...STOCKS.filter(x => x[1] === 'equity').map(x => 'xyz:' + x[0])])] }) : null;
+  /* r225 trading ledger: reads stored events; the historical sync only runs when LEDGER_RPC_URL (server-side, https) is set. Off by default. */
+  const ledgerStore = db ? createPgStore(db) : null, ledgerQueue = new Set(); let ledgerSync = null, ledgerTimer = null;
+  const ledgerRpcUrl = (cfg.ledgerRpcUrl || process.env.LEDGER_RPC_URL || '').trim();
+  if (ledgerStore && ledgerRpcUrl) { try { ledgerSync = createLedgerSync({ store: ledgerStore, rpc: createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }), log }); } catch (e) { log('ledger disabled:', e.message); } }
   const handler = createHttpHandler({
     cfg, store: readStore, limiter, now, metrics, gateway, hlGateway, pyth, pm, pmWallet, pmTrade, isShuttingDown: () => shuttingDown,
     livePx: () => (now() - pxLive.at <= 5000 ? { at: pxLive.at, prices: pxLive.m, source: 'hyperliquid:allMids' } : null),
@@ -209,6 +216,13 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
     },
     /* PROTECTED (bearer token, disabled when STATUS_TOKEN is unset): the detailed operational view. */
     pulseApi: pulseAct ? async q => { const since = Math.max(0, Number(q.get('since')) || 0); return [200, { ok: true, at: now(), items: pulseAct.list({ since }) }]; } : null,
+    ledgerApi: ledgerStore ? async q => {
+      const w = String(q.get('w') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
+      try { const st = await ledgerStore.getState(w), evs = await ledgerStore.events(w), pos = buildPositions(evs, { own: [w] });
+        if (ledgerSync && (!st || !st.done || now() - (st.updatedAt || 0) > 60000) && ledgerQueue.size < 200) ledgerQueue.add(w);
+        return [200, { ok: true, wallet: w, sync: { enabled: !!ledgerSync, status: st ? st.status : (ledgerSync ? 'queued' : 'disabled'), done: !!(st && st.done), txCount: st ? st.txCount : 0, error: st && st.err ? st.err : null, gaps: st ? Object.keys(st.failed || {}).length : 0, updatedAt: st ? st.updatedAt : null },
+          counts: ledgerCounts(pos), positions: pos.slice(0, 300) }]; }
+      catch { return [503, { ok: false, error: 'ledger_unavailable' }]; } } : null,
     stocksApi: async () => { const r = await stocks.get(); return [r.ok ? 200 : 503, r]; },
     tokApi: async (path, q) => {
       const tl = tokLiveRef.v; if (!tl) return [503, { ok: false, error: 'unavailable' }];
@@ -302,6 +316,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
     await new Promise(r => server.listen(port, host, r));
     if (tokLive) tokLive.start();
     if (pulseAct) pulseAct.start();
+    if (ledgerSync && !ledgerTimer) { ledgerTimer = setIntervalImpl(() => { const w = ledgerQueue.values().next().value; if (w) { ledgerQueue.delete(w); ledgerSync.run(w).catch(() => {}); } }, 20000); if (ledgerTimer && ledgerTimer.unref) ledgerTimer.unref(); }
     log('listening on ' + server.address().port);
     await initWithRetry();
     every(() => ready && becomeLeader(), 15000);
@@ -315,7 +330,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
   async function shutdown() {
     if (shuttingDown) return; shuttingDown = true;
     timers.forEach(t => clearIntervalImpl(t)); if (initTimer) clearTimeoutImpl(initTimer);
-    await recorder.stop().catch(() => {}); await view.stopLeader().catch(() => {}); try { hlWs && hlWs.stop(); } catch {} try { tokLive && tokLive.stop(); } catch {} try { pulseAct && pulseAct.stop(); } catch {} try { stocks.stop(); } catch {} if (liveTimer) clearIntervalImpl(liveTimer);
+    await recorder.stop().catch(() => {}); await view.stopLeader().catch(() => {}); try { hlWs && hlWs.stop(); } catch {} try { tokLive && tokLive.stop(); } catch {} try { pulseAct && pulseAct.stop(); } catch {} if (ledgerTimer) clearIntervalImpl(ledgerTimer); try { stocks.stop(); } catch {} if (liveTimer) clearIntervalImpl(liveTimer);
     hub.closeAll();
     await new Promise(r => server.close(() => r()));
     await db.close().catch(() => {}); if (readerDb) await readerDb.close().catch(() => {});

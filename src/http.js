@@ -7,7 +7,7 @@ import { clientIp } from './limits.js';
 
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
-export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null, pulseApi = null }) {
+export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null, pulseApi = null, ledgerApi = null }) {
   const cache = new Map(); /* key -> {at, v} ; plus in-flight de-duplication */
   const inflight = new Map();
   async function cached(key, ttlMs, fn) {
@@ -78,6 +78,12 @@ export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth
       if (pulseApi && path === '/v1/pulse/activity') {
         if (limiter(ip + '|pulse-act', 60)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' });
         const [code, body] = await pulseApi(q);
+        return send(res, code, body, { ...cors, 'cache-control': 'no-store' });
+      }
+      /* r225 trading ledger: positions rebuilt from stored on-chain events (src/ledger.js). Read-only. */
+      if (ledgerApi && path === '/v1/ledger/wallet') {
+        if (limiter(ip + '|ledger', 60)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' });
+        const [code, body] = await ledgerApi(q);
         return send(res, code, body, { ...cors, 'cache-control': 'no-store' });
       }
       if (stocksApi && path === '/v1/stocks') {
