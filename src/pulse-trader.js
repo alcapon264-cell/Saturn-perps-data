@@ -40,7 +40,7 @@ export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now
   async function pm(addr) {
     const [val, open, closed] = await Promise.all([pmGet('/value?user=' + addr).catch(() => null), pmGet('/positions?user=' + addr + '&limit=50').catch(() => null), pmGet('/positions?user=' + addr + '&status=CLOSED&limit=50').catch(() => null)]);
     if (open === null && val === null) throw new Error('pm unavailable');
-    const op = pmRows(open).map(pmRow).filter(x => num(x.size) > 0).map(x => ({ title: clean(x.title, 120), outcome: clean(x.outcome, 24), size: num(x.size), avg: num(x.avgPrice), cur: num(x.curPrice), value: num(x.currentValue), cost: num(x.initialValue), pnl: num(x.cashPnl), pct: num(x.percentPnl) }));
+    const op = pmRows(open).map(pmRow).filter(x => num(x.size) > 0).map(x => ({ title: clean(x.title, 120), outcome: clean(x.outcome, 24), asset: x.asset == null ? null : (String(x.asset).replace(/[^0-9]/g, '').slice(0, 100) || null), size: num(x.size), avg: num(x.avgPrice), cur: num(x.curPrice), value: num(x.currentValue), cost: num(x.initialValue), pnl: num(x.cashPnl), pct: num(x.percentPnl) }));
     const cl = pmRows(closed).map(pmRow).map(x => ({ title: clean(x.title, 120), outcome: clean(x.outcome, 24), avg: num(x.avgPrice), pnl: num(x.realizedPnl), at: num(x.timestamp) })).filter(x => x.pnl !== null);
     const vr = pmRows(val); let v = vr.length ? num(vr[0] && vr[0].value) : num(val && val.value), balanceFrom = 'value';
     /* r291 the exchange's own /value answer is missing: use the value of the open positions it returned (labelled as such), never a guess */
