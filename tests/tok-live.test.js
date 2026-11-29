@@ -125,7 +125,7 @@ test('tok-live r163: big buys on ANY token reach Pulse clients that asked (bigMi
     const pulse = browser(); T.attach(pulse); pulse.msg({ type: 'sub', mints: [M2], trades: true, bigMin: 1 });
     assert.ok(await until(() => pulse.out.some(x => x.type === 'trade')));
     const rep = pulse.out.filter(x => x.type === 'trade');
-    assert.deepEqual(rep.map(x => [x.mint, x.side, x.sol, x.big, x.recent, x.name, x.symbol]), [[M2, 'buy', 2.5, true, true, 'BigbCoin', 'BIG']], 'only the big BUY is replayed (not the small buy, not the sell); text is cleaned');
+    assert.deepEqual(rep.map(x => [x.mint, x.side, x.sol, x.big, x.recent, x.name, x.symbol]), [[M2, 'buy', 2.5, true, true, 'BigbCoin', 'BIG'], [M3, 'sell', 9, true, true, null, null]], 'r226: trades of either side >= bigMin are replayed (not the 0.1 SOL buy); text is cleaned');
     assert.ok(pulse.out.some(x => x.type === 'tok' && x.mint === M2 && x.src === 'last'), 'last known price of a newly watched token is sent at once');
     pulse.out.length = 0;
     pa.send({ mint: mint('Fresh'), action: 'buy', price: 2e-6, quoteAmount: 1.2, tokenAmount: 600000, signature: SIG(4), txSigner: mint('Buyer') });

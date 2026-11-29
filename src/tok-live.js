@@ -17,8 +17,8 @@ const MINT_IN = /"mint"\s*:\s*"([1-9A-HJ-NP-Za-km-z]{32,44})"/;
 const SOL = 'So11111111111111111111111111111111111111112';
 const TRADER_IN = /"(?:traderPublicKey|txSigner|trader|user)"\s*:\s*"([1-9A-HJ-NP-Za-km-z]{32,44})"/;
 const SIG = /^[1-9A-HJ-NP-Za-km-z]{64,100}$/;
-const BUY_IN = /"action"\s*:\s*"buy"/, QA_IN = /"quoteAmount"\s*:\s*([0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)/;
-const BIG_STORE_MIN = 0.5;   /* r163: buys of >= 0.5 SOL on ANY token are kept (last 300) for Pulse "big buys" */
+const BUY_IN = /"action"\s*:\s*"(?:buy|sell)"/, QA_IN = /"quoteAmount"\s*:\s*([0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)/;
+const BIG_STORE_MIN = 0.1;   /* r226: trades (buys AND sells) of >= 0.1 SOL on ANY token reach Pulse. 0.1 SOL is only an anti-dust floor, not a "size filter" (r163 used 0.5, buys only) */
 const clean = v => typeof v === 'string' ? v.replace(/[\u0000-\u001f<>]/g, '').slice(0, 32) : null;
 const pos = v => { const n = typeof v === 'string' ? Number(v) : v; return typeof n === 'number' && Number.isFinite(n) && n > 0 && n < 1e15 ? n : null; };
 
@@ -206,7 +206,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
       const sol = pos(j.solAmount != null ? j.solAmount : j.quoteAmount), tok = pos(j.tokenAmount != null ? j.tokenAmount : j.baseAmount);
       let ts = Number(j.timestamp != null ? j.timestamp : j.blockTime); if (ts > 1e12) ts = Math.floor(ts / 1000); if (!(ts > 0)) ts = Math.floor(now() / 1000);
       lastPx.set(j.mint, { p, at: now() }); if (lastPx.size > 5000) lastPx.delete(lastPx.keys().next().value);
-      const isBig = big && side === 'buy' && sol >= BIG_STORE_MIN;
+      const isBig = big && !!side && sol >= BIG_STORE_MIN;
       if (sig) { const rec = { type: 'trade', mint: j.mint, sig, w, side, sol, tok, p, at: ts, src: u.kind, name: clean(j.name), symbol: clean(j.symbol), mcUsd: pos(j.marketCapUsd) };
         if (isBig) { rec.big = true; BIG.push(rec); if (BIG.length > 300) BIG.shift(); if (sol >= 3) { BIG5.push(rec); if (BIG5.length > 400) BIG5.shift(); } }
         const msg = JSON.stringify(rec); const t = now();
