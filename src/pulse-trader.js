@@ -42,8 +42,10 @@ export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now
     if (open === null && val === null) throw new Error('pm unavailable');
     const op = pmRows(open).map(pmRow).filter(x => num(x.size) > 0).map(x => ({ title: clean(x.title, 120), outcome: clean(x.outcome, 24), size: num(x.size), avg: num(x.avgPrice), cur: num(x.curPrice), value: num(x.currentValue), cost: num(x.initialValue), pnl: num(x.cashPnl), pct: num(x.percentPnl) }));
     const cl = pmRows(closed).map(pmRow).map(x => ({ title: clean(x.title, 120), outcome: clean(x.outcome, 24), avg: num(x.avgPrice), pnl: num(x.realizedPnl), at: num(x.timestamp) })).filter(x => x.pnl !== null);
-    const vr = pmRows(val); const v = vr.length ? num(vr[0] && vr[0].value) : num(val && val.value);
-    return { ok: true, venue: 'polymarket', addr, balance: v, openPnl: op.length && op.every(p => p.pnl !== null) ? op.reduce((a, p) => a + p.pnl, 0) : null, positions: op,
+    const vr = pmRows(val); let v = vr.length ? num(vr[0] && vr[0].value) : num(val && val.value), balanceFrom = 'value';
+    /* r291 the exchange's own /value answer is missing: use the value of the open positions it returned (labelled as such), never a guess */
+    if (v === null && op.length && op.every(p => p.value !== null)) { v = op.reduce((a, p) => a + p.value, 0); balanceFrom = 'positions'; }
+    return { ok: true, venue: 'polymarket', addr, balance: v, balanceFrom, openPnl: op.length && op.every(p => p.pnl !== null) ? op.reduce((a, p) => a + p.pnl, 0) : null, positions: op,
       stats: closed === null ? null : { windowDays: null, trades: cl.length, closes: cl.length, wins: cl.filter(x => x.pnl > 0).length, winRate: cl.length ? cl.filter(x => x.pnl > 0).length / cl.length * 100 : null, realized: cl.length ? cl.reduce((a, x) => a + x.pnl, 0) : null, curve: [], recent: cl.slice(0, 12), covers: 'closed positions on record' }, at: now() };
   }
   async function get(addr, venue) {
