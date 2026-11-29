@@ -10,6 +10,7 @@
  *   Browser protocol:  -> {"type":"sub","mints":[...<=40 base58]} (replaces the set)   -> {"type":"ping"}
  *                      <- {"type":"hello","max":40}  <- {"type":"tok","mint","p","mc","side","n","src","at"}  <- {"type":"pong"}
  * Stats are logged once a minute while anyone is connected, so Render logs show whether trades really flow. */
+import { createPulsePolicy } from './pulse-policy.js';
 export const PUMPAPI_URL = 'wss://stream.pumpapi.io/';
 export const PUMPPORTAL_URL = 'wss://pumpportal.fun/api/data';
 const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -24,7 +25,7 @@ const pos = v => { const n = typeof v === 'string' ? Number(v) : v; return typeo
 
 export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpportal'], urls = {}, now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout,
   setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, log = () => {}, metrics = null, maxPerClient = 40, maxMints = 3000, coalesceMs = 250,
-  graceMs = 30000, silentMs = 90000, statsMs = 60000, record = false, recWallets = 20000, recPerWallet = 100, recMints = 40000, recTotal = 80000, pxPerMint = 3600, pxTotal = 250000 } = {}) {
+  graceMs = 30000, silentMs = 90000, statsMs = 60000, record = false, pulsePolicy = null, recWallets = 20000, recPerWallet = 100, recMints = 40000, recTotal = 80000, pxPerMint = 3600, pxTotal = 250000 } = {}) {
   const inc = n => { try { metrics?.inc(n); } catch {} };
   const U = upstreams.filter(k => k === 'pumpapi' || k === 'pumpportal').map(kind => ({ kind, url: kind === 'pumpapi' ? (urls.pumpapi || PUMPAPI_URL) : (urls.pumpportal || PUMPPORTAL_URL),
     ws: null, open: false, retry: 1000, rt: null, lastMsg: 0, opens: 0, msgs: 0, matched: 0, subscribed: new Set(), lastErr: null }));
@@ -177,6 +178,38 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
     for (let i = 0; i < add.length; i += 100) { const k = add.slice(i, i + 100); send({ method: 'subscribeTokenTrade', keys: k }); k.forEach(m => u.subscribed.add(m)); }
     for (let i = 0; i < del.length; i += 100) { const k = del.slice(i, i + 100); send({ method: 'unsubscribeTokenTrade', keys: k }); k.forEach(m => { u.subscribed.delete(m); leftAt.delete(m); }); }
   }
+  /* r229 PULSE POLICY (src/pulse-policy.js): the backend decides what is public Pulse activity. Ordinary trades >= $500 and profit milestones (+$500, +$1,000 ...,
+   * also for a wallet that put in only a few dollars) are published to clients that subscribed with pulse:true; nothing else is. Every stream trade of
+   * >= POL_MIN_SOL (about $3, so small positions can reach a milestone) updates the position state; that state keeps the full record whether or not a trade is published. */
+  const policy = record ? (pulsePolicy || createPulsePolicy()) : null;
+  const POL_MIN_SOL = 0.02, POL = []; let lastSolUsd = 0, lastSolUsdAt = 0;
+  const solUsdNow = () => (lastSolUsd > 0 && now() - lastSolUsdAt < 600000 ? lastSolUsd : null);   /* the SOL price comes from the stream's own USD / SOL market caps; unknown = nothing is published */
+  function polIngest(s) {
+    const h = s.length > 2600 ? s.slice(0, 2600) : s;
+    const side = g(RX.act, h); if (side !== 'buy' && side !== 'sell') return;
+    const qm = g(RX.qm, h); if (qm && qm !== SOL) return;
+    const mcu = Number((A_RX.mcu.exec(h) || [])[1]), mcs = Number((A_RX.mcs.exec(h) || [])[1]);
+    if (mcu > 0 && mcs > 0) { const r = mcu / mcs; if (r > 5 && r < 2000) { lastSolUsd = r; lastSolUsdAt = now(); } }
+    const sol = Number(g(RX.sol, h)); if (!(sol >= POL_MIN_SOL)) return;
+    const mint = g(MINT_IN, h), sig = g(RX.sig, h), w = g(RX.tr, h), tok = Number(g(RX.tok, h));
+    if (!mint || !sig) return;
+    let at = 0; const ti = s.lastIndexOf('"timestamp":'); if (ti > 0) at = Number((/^[0-9]{9,14}/.exec(s.slice(ti + 12, ti + 30)) || [])[0]) || 0; if (at > 1e12) at = Math.floor(at / 1000); if (!(at > 0)) at = Math.floor(now() / 1000);
+    const res = policy.ingest({ sig, mint, w, side, sol, tok: tok > 0 ? tok : null, at, solUsd: solUsdNow() });
+    if (res.dup) inc('pulse_pol_dup');
+    for (const ev of res.events) publishPolicy(ev, h);
+  }
+  function publishPolicy(ev, h) {
+    const meta = META.get(ev.mint) || {}, act = ACT.get(ev.mint), lp = lastPx.get(ev.mint);
+    let rec;
+    if (ev.kind === 'trade') { const mcUsd = Number((A_RX.mcu.exec(h) || [])[1]) || (act && act.mcu) || null, px = Number(g(RX.px, h));
+      rec = { type: 'trade', mint: ev.mint, sig: ev.sig, w: ev.w, side: ev.side, sol: ev.sol, tok: ev.tok, p: px > 0 ? px : (ev.tok > 0 ? ev.sol / ev.tok : null), at: ev.at, src: 'policy', name: meta.n || null, symbol: meta.s || null, mcUsd: mcUsd > 0 ? mcUsd : null, usd: ev.usd, pol: 1 }; inc('pulse_pol_trade'); }
+    else { rec = { type: 'milestone', mint: ev.mint, w: ev.w, sig: ev.sig, ms: ev.ms, level: ev.level, profitUsd: ev.profitUsd, costUsd: ev.costUsd, pct: ev.pct, pos: ev.pos, at: ev.at, name: meta.n || null, symbol: meta.s || null, mcUsd: act && act.mcu > 0 ? act.mcu : null, p: lp ? lp.p : null, pol: 1 }; inc('pulse_pol_milestone'); }
+    POL.push(rec); if (POL.length > 300) POL.shift();
+    const msg = JSON.stringify(rec), t = now();
+    for (const [ws, c] of clients) { if (!c.pulse || !c.trades || ws.readyState !== 1) continue;
+      if (t - c.tw > 1000) { c.tw = t; c.tn = 0; } if (++c.tn > 30) { inc('tok_trade_rate_drop'); continue; }
+      if ((ws.bufferedAmount || 0) > 256 * 1024) continue; try { ws.send(msg); sent++; inc('tok_pulse_pub'); } catch {} }
+  }
   function handle(u, raw) {
     let s; try { s = typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8'); } catch { return; }
     if (s.length > 65536) return;
@@ -184,7 +217,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
     let big = false; if (BUY_IN.test(s)) { const q = QA_IN.exec(s); big = !!q && Number(q[1]) >= BIG_STORE_MIN; }
     /* r171: the recorder no longer JSON-parses every firehose message (that pinned the 0.15-CPU instance and slowed every request).
      * It reads the few fields it needs with anchored regexes on the head of the message, and skips dust trades (< 0.1 SOL). */
-    if (record) { try { remember(lite(s, mm[1]), u.kind); } catch {} if (u.kind === 'pumpapi') { try { pxRecord(s, mm[1]); } catch {} try { actRecord(s, mm[1]); } catch {} } }
+    if (record) { try { remember(lite(s, mm[1]), u.kind); } catch {} if (policy) { try { polIngest(s); } catch {} } if (u.kind === 'pumpapi') { try { pxRecord(s, mm[1]); } catch {} try { actRecord(s, mm[1]); } catch {} } }
     let wm = null; if (!ref.has(mm[1]) && !big) { if (!wref.size) return; wm = TRADER_IN.exec(s); if (!wm || !wref.has(wm[1])) return; }   /* neither a watched token nor a followed wallet: dropped before JSON parsing */
     let j; try { j = JSON.parse(s); } catch { return; }
     if (!j || typeof j !== 'object' || j.mint !== mm[1]) return;
@@ -229,7 +262,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
         try { ws.send(JSON.stringify({ type: 'tok', ...x })); c.sent++; sent++; } catch {} }
     }
   }
-  const watching = () => ref.size > 0 || wref.size > 0 || [...clients.values()].some(c => c.bigMin > 0 || c.newFeed);
+  const watching = () => ref.size > 0 || wref.size > 0 || [...clients.values()].some(c => c.bigMin > 0 || c.newFeed || c.pulse);
   function reconcile() {
     for (const u of U) { if (watching()) { if (!u.ws && !u.rt) connect(u); else if (u.kind === 'pumpportal') syncPortal(u); } }
     /* nobody watching for a while -> upstreams close (they reopen on the next subscription) */
@@ -257,10 +290,11 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
       let m; try { m = JSON.parse(typeof raw === 'string' ? raw : Buffer.from(raw && raw.data !== undefined ? raw.data : raw).toString('utf8')); } catch { return; }
       if (!m || typeof m !== 'object') return;
       if (m.type === 'ping') { try { ws.send('{"type":"pong"}'); } catch {} return; }
-      if (m.type === 'sub' && Array.isArray(m.mints)) { c.trades = m.trades === true; const was = c.bigMin; const wasNew = c.newFeed;
+      if (m.type === 'sub' && Array.isArray(m.mints)) { c.trades = m.trades === true; const was = c.bigMin; const wasNew = c.newFeed; const wasPulse = c.pulse; c.pulse = !!policy && c.trades && m.pulse === true;
         /* r200: newFeed = every Pump.fun launch pushed the moment it happens (Discover > New) */
         c.newFeed = m.newFeed === true; if (c.newFeed && !wasNew) { try { ws.send(JSON.stringify({ type: 'newtoks', tokens: feed('new') })); } catch {} reconcile(); }
-        c.bigMin = c.trades && Number(m.bigMin) >= BIG_STORE_MIN ? Math.min(1000, Number(m.bigMin)) : 0;
+        c.bigMin = c.trades && !c.pulse && Number(m.bigMin) >= BIG_STORE_MIN ? Math.min(1000, Number(m.bigMin)) : 0;
+        if (c.pulse && !wasPulse) { for (const r of POL.slice(-150)) { try { ws.send(JSON.stringify({ ...r, recent: true })); } catch {} } reconcile(); }
         setWallets(c, Array.isArray(m.wallets) ? m.wallets : []); const before = new Set(c.mints); setMints(c, m.mints);
         /* r163: on (re)subscribe -> recent big buys at once, and the last known price of every newly watched token */
         if (c.bigMin && was !== c.bigMin) { for (const r of (c.bigMin >= 3 ? BIG5 : BIG).filter(x => x.sol >= c.bigMin).slice(c.bigMin >= 3 ? -150 : -60)) { try { ws.send(JSON.stringify({ ...r, recent: true })); } catch {} } }
@@ -274,7 +308,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
     for (const u of U) { if (u.open && u.ws && t - u.lastMsg > silentMs) { inc('tok_up_silent'); log('tok-live: ' + u.kind + ' silent ' + Math.round((t - u.lastMsg) / 1000) + 's; reconnecting'); closeUp(u); schedule(u); } }
     reconcile();
   }
-  const stats = () => ({ clients: clients.size, mints: ref.size, wallets: wref.size, bigClients: [...clients.values()].filter(c => c.bigMin > 0).length, bigKept: BIG.length, sent, recWallets: REC.size, recTrades: recN, recMints: META.size, pxMints: PXH.size, pxCandles: pxN, actTokens: ACT.size, upstreams: U.map(u => ({ kind: u.kind, open: u.open, opens: u.opens, msgs: u.msgs, matched: u.matched, subscribed: u.subscribed.size, lastErr: u.lastErr })) });
+  const stats = () => ({ clients: clients.size, mints: ref.size, wallets: wref.size, bigClients: [...clients.values()].filter(c => c.bigMin > 0).length, bigKept: BIG.length, sent, recWallets: REC.size, recTrades: recN, policy: policy ? policy.stats() : null, polKept: POL.length, recMints: META.size, pxMints: PXH.size, pxCandles: pxN, actTokens: ACT.size, upstreams: U.map(u => ({ kind: u.kind, open: u.open, opens: u.opens, msgs: u.msgs, matched: u.matched, subscribed: u.subscribed.size, lastErr: u.lastErr })) });
   return Object.freeze({
     start() { if (running || !WebSocketImpl || !U.length) return; running = true; hb = setIntervalImpl(beat, 5000); if (hb && hb.unref) hb.unref();
       st = setIntervalImpl(() => { if (clients.size || ref.size) log('tok-live: ' + JSON.stringify(stats())); }, statsMs); if (st && st.unref) st.unref();
