@@ -155,7 +155,7 @@ test('database outage: 503 db_unavailable on data routes, health stays 200 with 
     await seedHistory(e, 'SOL', START, START + 2 * HOUR);
     e.db.fail = true;
     let r = await json(await e.get('/v1/perps/candles?market=SOL&tf=1h&limit=3')); assert.equal(r.status, 503); assert.equal(r.body.error, 'db_unavailable');
-    r = await json(await e.get('/v1/perps/markets')); assert.equal(r.status, 503);
+    r = await json(await e.get('/v1/perps/markets')); assert.equal(r.status, 200, 'the market list still answers (view markets come from memory) while the database is down'); assert.ok(Array.isArray(r.body.markets));
     r = await json(await e.get('/healthz')); assert.equal(r.status, 200); assert.deepEqual(r.body, { ok: false, service: 'saturn-perps-data', ready: true }, 'minimal body even during an outage');
     const st = await json(await e.get('/internal/status', { authorization: 'Bearer status-token-0123456789-abcdefghij' })); assert.equal(st.status, 200); assert.equal(st.body.db.ok, false); assert.equal(st.body.ok, false);
     e.db.fail = false; await new Promise(r => setTimeout(r, 2100));

@@ -181,7 +181,9 @@ export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth
       }, cors);
     } catch (e) {
       metrics?.inc('http_errors');
-      return err(res, e && e.dbUnavailable ? 503 : 500, e && e.dbUnavailable ? 'db_unavailable' : 'server_error');
+      /* an error reply needs the CORS header too, otherwise the browser hides it and the app only sees "could not reach the service" */
+      const eo = req.headers && req.headers.origin, ec = eo && cfg.allowedOrigins && cfg.allowedOrigins.has(eo) ? { 'access-control-allow-origin': eo, vary: 'Origin' } : {};
+      return err(res, e && e.dbUnavailable ? 503 : 500, e && e.dbUnavailable ? 'db_unavailable' : 'server_error', ec);
     }
   };
 }
