@@ -69,3 +69,18 @@ test('a short that adds to a position: label "Add Short", unrealized P&L from th
   ws.emit({ channel: 'allMids', data: { mids: { BTC: '59000' } } }); let p = P.list().find(x => x.who === T1.toLowerCase()).pnl; assert.equal(p.kind, 'unrealized'); assert.equal(p.usd, 1990, '(60000-59000) x 2 minus funding 10');
   ws.emit({ channel: 'allMids', data: { mids: { BTC: '61000' } } }); p = P.list().find(x => x.who === T1.toLowerCase()).pnl; assert.equal(p.usd, -2010);
 });
+test('r238: with the HTTP info client, position reads and prices need no WebSocket answer: Open Long, leverage and unrealized P&L', async () => {
+  const calls = [];
+  const hlInfo = async b => { calls.push(b.type + (b.dex ? ':' + b.dex : ''));
+    if (b.type === 'allMids') return b.dex ? { 'xyz:TSLA': '251' } : { BTC: '61000' };
+    if (b.type === 'userFills') return [{ coin: 'BTC', hash: H, side: 'B', sz: '1', px: '60000', startPosition: '0', dir: 'Open Long', closedPnl: '0', fee: '1', tid: 1, time: 1 }];
+    if (b.type === 'clearinghouseState') return { assetPositions: [{ position: { coin: 'BTC', szi: '1', entryPx: '60000', leverage: { value: 5 }, cumFunding: { sinceOpen: '0' } } }] };
+    return null; };
+  const { P, ws, tick, now } = mk({ hlInfo });
+  await P._t.midsPoll();
+  ws.emit({ channel: 'trades', data: [{ coin: 'BTC', side: 'B', px: '60000', sz: '1', time: now(), hash: H, tid: 1, users: [T1, M1] }] }); tick(3000); P._t.flush();
+  await P._t.enrichOne();
+  const it = P.list()[0]; assert.equal(it.act, 'Open Long'); assert.equal(it.lev, 5);
+  assert.equal(it.pnl.kind, 'unrealized'); assert.ok(Math.abs(it.pnl.usd - 1000) < 1e-6); assert.equal(it.pnl.entry, 60000);
+  assert.ok(calls.includes('userFills') && calls.includes('clearinghouseState') && calls.includes('allMids:xyz'));
+});

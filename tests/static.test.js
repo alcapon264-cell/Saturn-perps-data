@@ -22,7 +22,7 @@ test('isolation: the existing Saturn WebSocket constant and hosts never appear i
 
 test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the gateway client has a fixed path allow-list; no signing anywhere', () => {
   const callers = Object.entries(prod).filter(([f, t]) => /\bfetch\s*\(|fetchImpl\s*\(|https?\.request|net\.connect|axios/.test(t) && !/live-check/.test(f)).map(([f]) => f);
-  assert.deepEqual(callers.sort(), ['server.js', 'src/hl-exec.js', 'src/jupiter.js', 'src/ledger-rpc.js', 'src/pm-data.js', 'src/pm-trade.js', 'src/pm-wallet.js', 'src/pulse-act.js', 'src/pulse-trader.js', 'src/pyth.js', 'src/stocks.js', 'src/tok-meta.js', 'src/viewsources.js'], 'outbound HTTP lives in exactly three modules (r120 view sources, r128 Hyperliquid relay) + r133 keep-awake');
+  assert.deepEqual(callers.sort(), ['server.js', 'src/hl-exec.js', 'src/hl-info.js', 'src/jupiter.js', 'src/ledger-rpc.js', 'src/pm-data.js', 'src/pm-trade.js', 'src/pm-wallet.js', 'src/pulse-act.js', 'src/pulse-trader.js', 'src/pyth.js', 'src/stocks.js', 'src/tok-meta.js', 'src/viewsources.js'], 'outbound HTTP lives in exactly three modules (r120 view sources, r128 Hyperliquid relay) + r133 keep-awake');
   /* r166: token pictures are read-only GETs: https only, public host names only (no IPs/localhost), 4 s timeout, 64 KB cap, one fixed Pump.fun coin path */
   { const tm = prod['src/tok-meta.js'], tmc = tm.replace(/\/\*[\s\S]*?\*\//g, ''); assert.match(tm, /const PUMP_COIN = 'https:\/\/frontend-api-v3\.pump\.fun\/coins\/';/);
     assert.deepEqual([...tmc.matchAll(/fetchImpl\(([^,]+),/g)].map(m => m[1].trim()), ['u.href']); assert.match(tmc, /u\.protocol !== 'https:' \|\| !okHost\(u\.hostname\)/); assert.match(tmc, /65536/);
