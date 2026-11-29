@@ -23,7 +23,7 @@ export function createPgStore(db) {
     async events(w) { const r = await db.query('SELECT id, chain, wallet, asset, kind, qty, sol, fee, ts AS time, sig, cp, why FROM ledger_events WHERE wallet = $1 ORDER BY ts, id', [w]); return r.rows.map(x => ({ ...x, qty: Number(x.qty), sol: Number(x.sol), fee: Number(x.fee), time: x.time == null ? null : Number(x.time) })); } };
 }
 
-export function createLedgerSync({ store, rpc, now = Date.now, pageSize = 100, maxTxPerRun = 300, maxRetries = 8, log = () => {} }) {
+export function createLedgerSync({ store, rpc, now = Date.now, pageSize = 100, maxTxPerRun = 300, maxRetries = 8, trackFromStart = false, log = () => {} }) {
   const running = new Set();
   async function ingest(wallet, sigs, s) {                        /* fetch + classify + store; returns {ok, failed} */
     let ok = 0;
@@ -42,7 +42,16 @@ export function createLedgerSync({ store, rpc, now = Date.now, pageSize = 100, m
     if (running.has(wallet)) return { skipped: true };
     running.add(wallet);
     try {
-      const s = { ...emptyState(), ...(await store.getState(wallet) || {}) }; s.err = null; let budget = maxTxPerRun;
+      const prior = await store.getState(wallet);
+      const s = { ...emptyState(), ...(prior || {}) }; s.err = null; let budget = maxTxPerRun;
+      /* r283 track-from-start: the first time a wallet is seen, its newest signature becomes the starting line and nothing older is ever read.
+       * Only activity after that line is indexed (new trades from any app). Older holdings stay "holding, cost unknown". */
+      if (trackFromStart && !prior) {
+        const first = await rpc.signatures(wallet, { limit: 1 });
+        s.newest = first && first[0] ? first[0].signature : null; s.before = null; s.done = true; s.startedAt = now(); s.mode = 'from-start';
+        s.status = 'tracking'; s.updatedAt = now(); await store.saveState(wallet, s);
+        return { wallet, status: 'tracking', done: true, txCount: 0, eventCount: 0, pendingRetries: 0, startedAt: s.startedAt };
+      }
       /* 1. head: everything newer than the last run */
       if (s.newest) { const fresh = []; let before = null, hit = false;
         for (let g = 0; g < 50 && !hit; g++) { const page = await rpc.signatures(wallet, { before, limit: pageSize }); if (!page || !page.length) break;

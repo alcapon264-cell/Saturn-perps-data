@@ -210,7 +210,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   const ledgerStore = (ledgerDb || db) ? createPgStore(ledgerDb || db) : null, ledgerQueue = new Set(); let ledgerSync = null, ledgerTimer = null, ledgerActive = 0;
   const ledgerRpcUrl = (cfg.ledgerRpcUrl || process.env.LEDGER_RPC_URL || '').trim();
   let ledgerRpc = null;
-  if (ledgerStore && ledgerRpcUrl) { try { ledgerRpc = createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }); ledgerSync = createLedgerSync({ store: ledgerStore, rpc: ledgerRpc, log }); } catch (e) { log('ledger disabled:', e.message); } }
+  if (ledgerStore && ledgerRpcUrl) { try { ledgerRpc = createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }); ledgerSync = createLedgerSync({ store: ledgerStore, rpc: ledgerRpc, trackFromStart: process.env.LEDGER_BACKFILL !== '1', log }); } catch (e) { log('ledger disabled:', e.message); } }
   const handler = createHttpHandler({
     cfg, store: readStore, limiter, now, metrics, gateway, hlGateway, pyth, pm, pmWallet, pmTrade, isShuttingDown: () => shuttingDown,
     livePx: () => (now() - pxLive.at <= 5000 ? { at: pxLive.at, prices: pxLive.m, source: 'hyperliquid:allMids' } : null),
@@ -240,7 +240,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
         return [200, { ok: true, wallet: w, sync: { enabled: !!ledgerSync, status: st ? st.status : (ledgerSync ? 'queued' : 'disabled'), done: !!(st && st.done), txCount: st ? st.txCount : 0, error: st && st.err ? st.err : null, gaps: st ? Object.keys(st.failed || {}).length : 0, updatedAt: st ? st.updatedAt : null,
             /* r279 completeness: one explicit state, the cursor, and the signatures that could not be fetched (checkable in an explorer) */
             state: !ledgerSync ? 'provider_unavailable' : !st ? 'indexing' : st.status === 'error' ? 'provider_unavailable' : !st.done ? 'indexing' : (Object.keys(st.failed || {}).length ? 'partial_with_failures' : (st.txCount ? 'complete' : 'no_history')),
-            indexedFrom: st ? st.before || null : null, newest: st ? st.newest || null : null, stuck: st ? st.stuck || 0 : 0, failedSignatures: st ? Object.keys(st.failed || {}).slice(0, 25) : [], rpc: ledgerRpc ? ledgerRpc.stats() : null },
+            startedAt: st ? st.startedAt || null : null, mode: st ? st.mode || 'backfill' : null, indexedFrom: st ? st.before || null : null, newest: st ? st.newest || null : null, stuck: st ? st.stuck || 0 : 0, failedSignatures: st ? Object.keys(st.failed || {}).slice(0, 25) : [], rpc: ledgerRpc ? ledgerRpc.stats() : null },
           counts: ledgerCounts(pos), positions: pos.slice(0, 300) }]; }
       catch { return [503, { ok: false, error: 'ledger_unavailable' }]; } } : null,
     stocksApi: async () => { const r = await stocks.get(); return [r.ok ? 200 : 503, r]; },
