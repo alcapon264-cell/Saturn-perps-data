@@ -287,6 +287,10 @@ export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = global
     for (const m of KEYS) {
       const q = leader ? Q[m] : (st.q[m] || null); if (!leader && q) Object.assign(Q[m], q);
       let last = null; try { last = await readStore.lastObservation(m); } catch { last = null; }
+      if (!last) { /* the database is slow or unreachable: show the live Hyperliquid price from the socket instead of hiding the market (a real, fresh price, never an estimate) */
+        const w = wsMids(), coin = q && q.coin, px = w && coin ? Number(w.mids[coin]) : NaN;
+        if (px > 0) last = { price: px, t: now() };
+      }
       const ageMs = last ? Math.max(0, now() - last.t) : null, state = stateFromAge(ageMs);
       const qual = quality(m, q, st.rec);
       const show = qual.ok && !!last && state !== 'down';
