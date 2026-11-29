@@ -226,7 +226,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
     },
     /* PROTECTED (bearer token, disabled when STATUS_TOKEN is unset): the detailed operational view. */
     pulseTraderApi: pulseTrader ? async q => pulseTrader.get(q.get('addr'), q.get('venue')) : null,
-    pulseApi: pulseAct ? async q => { const since = Math.max(0, Number(q.get('since')) || 0); return [200, { ok: true, at: now(), items: pulseAct.list({ since }).filter(i => i.pnl && (i.kind !== 'perp' || i.act)) }]   /* r235: only verified trades (a P&L and, for perps, a position action) are offered */; } : null,
+    pulseApi: pulseAct ? async q => { const since = Math.max(0, Number(q.get('since')) || 0); return [200, { ok: true, at: now(), items: pulseAct.list({ since }).filter(i => i.kind !== 'perp' || i.act) }]   /* r235: a perp is offered only with its verified position action; stocks and predictions show without a P&L until one can be verified */; } : null,
     ledgerApi: ledgerStore ? async q => {
       const w = String(q.get('w') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
       try { const st = await ledgerStore.getState(w), evs = await ledgerStore.events(w), pos = buildPositions(evs, { own: [w] });

@@ -30,7 +30,7 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   const pmMid = new Map();           /* token -> {mid, at} */
   const queue = [];                  /* enrichment */
   const pmq = [];                    /* Polymarket position lookups */
-  let ws = null, open = false, openAt = 0, closeLogs = 0, errLogs = 0, retry = 1000, rt = null, hb = null, lastMsg = 0, postId = 1, running = false, pmTimer = null, enTimer = null, flushTimer = null;
+  let ws = null, open = false, openAt = 0, closeLogs = 0, errLogs = 0, retry = 1000, rt = null, hb = null, lastMsg = 0, postId = 1, running = false, pmTimer = null, enTimer = null, flushTimer = null, statTimer = null;
   const pend = new Map();            /* post id -> resolve */
   const stats = { hlMsgs: 0, fills: 0, perps: 0, stocks: 0, pm: 0, enrichOk: 0, enrichFail: 0, pmErr: 0, lastErr: null };
   const main = [...new Set(mainCoins)].filter(c => COIN.test(c) && !c.includes(':')).slice(0, 80);
@@ -102,9 +102,9 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
     const it = queue.sort((a, b) => b.usd - a.usd).shift(); if (!it) return;
     const r = await post({ type: 'userFills', user: it.who });
     const fills = r && r.payload && Array.isArray(r.payload.data) ? r.payload.data : null;
-    if (!fills) { stats.enrichFail++; return; }
+    if (!fills) { stats.enrichFail++; stats.lastErr = 'userFills ' + (r ? JSON.stringify(r).slice(0, 120) : 'no answer'); return; }
     const mine = fills.filter(f => f && f.hash === it.hash && f.coin === it.coin);
-    if (!mine.length) { stats.enrichFail++; return; }
+    if (!mine.length) { stats.enrichFail++; stats.lastErr = 'fill not in userFills (' + fills.length + ' fills, coin ' + it.coin + ')'; return; }
     const c = classifyFills(mine);                       /* position event from the signed position before/after the fills, never from Buy/Sell */
     if (!c) { stats.enrichFail++; return; }
     it.act = c.act; it.dir = c.dir; it.fee = c.fee; it.startPos = c.start; it.endPos = c.end;
@@ -179,10 +179,10 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   return Object.freeze({
     start() { if (running) return; running = true; connect();
       hb = setIntervalImpl(() => { if (ws && open) { if (now() - lastMsg > 70000) { try { ws.close(); } catch {} } else try { ws.send('{"method":"ping"}'); } catch {} } }, 30000);
-      flushTimer = setIntervalImpl(flush, 1000); enTimer = setIntervalImpl(() => { (queue.length ? enrichOne() : enrichPm()).catch(() => {}); }, 1500);   /* r234: trades arrive faster than one read per 4 s, so most published rows never got their position */
+      flushTimer = setIntervalImpl(flush, 1000); statTimer = setIntervalImpl(() => { try { log('pulse-act: stats ' + JSON.stringify({ ...stats, items: items.length, queue: queue.length, mids: mids.size })); } catch {} }, 60000); enTimer = setIntervalImpl(() => { (queue.length ? enrichOne() : enrichPm()).catch(() => {}); }, 1500);   /* r234: trades arrive faster than one read per 4 s, so most published rows never got their position */
       pmTimer = setIntervalImpl(() => { pmPoll().catch(() => {}); }, 20000); pmPoll().catch(() => {});
-      for (const x of [hb, flushTimer, enTimer, pmTimer]) if (x && x.unref) x.unref(); },
-    stop() { running = false; for (const x of [hb, flushTimer, enTimer, pmTimer]) if (x) clearIntervalImpl(x); if (rt) clearTimeoutImpl(rt); rt = null; const s = ws; ws = null; try { s && s.close(); } catch {} },
+      for (const x of [hb, flushTimer, statTimer, enTimer, pmTimer]) if (x && x.unref) x.unref(); },
+    stop() { running = false; for (const x of [hb, flushTimer, statTimer, enTimer, pmTimer]) if (x) clearIntervalImpl(x); if (rt) clearTimeoutImpl(rt); rt = null; const s = ws; ws = null; try { s && s.close(); } catch {} },
     list, stats: () => ({ ...stats, items: items.length, mids: mids.size, open, queue: queue.length }),
     _t: { fill, flush, handle, pmPoll, enrichOne, enrichPm, items, mids, pmMid, queue }
   });

@@ -127,17 +127,17 @@ test('perps, stocks and predictions reach the queue with their own category, sym
   tick(3000); P._t.flush(); await P._t.pmPoll();
   assert.equal(P.list().filter(x => x.kind === 'perp').length, 0, 'the old list floor is unchanged');
   assert.equal(q.stats().queued, 3, 'perp $600, stock $1,000 and the $1,200 prediction; the $300 trade is not queued');
-  const first0 = await q.runCycle(); assert.deepEqual(first0.map(p => p.cat), [], 'perp, stock and prediction wait for their verification');
-  await P._t.enrichPm(); const first = [...first0, ...(await q.runCycle())]; assert.deepEqual(first.map(p => p.cat).sort(), ['prediction']);
+  const first0 = await q.runCycle(); assert.deepEqual(first0.map(p => p.cat), ['stock'], 'perp and prediction wait for their verification');
+  await P._t.enrichPm(); const first = [...first0, ...(await q.runCycle())]; assert.deepEqual(first.map(p => p.cat).sort(), ['prediction', 'stock']);
   assert.equal(first.find(p => p.cat === 'prediction').payload.item.pnl.kind, 'unrealized');
-  assert.equal(q.stats().queued, 2);
+  assert.equal(q.stats().queued, 1);
   const fills = [{ coin: 'xyz:TSLA', hash: H2, side: 'A', sz: '4', px: '250', startPosition: '4', dir: 'Close Long', closedPnl: '0', fee: '0', tid: 2, time: 2 }, { coin: 'BTC', hash: H, side: 'B', sz: '0.01', px: '60000', startPosition: '0', dir: 'Open Long', closedPnl: '0', fee: '0', tid: 1, time: 1 }];
   const answered = new Set();
   for (let i = 0; i < 2; i++) { const pr = P._t.enrichOne(); let done = false; pr.then(() => { done = true; });
     for (let k = 0; k < 8 && !done; k++) { await new Promise(r => setImmediate(r)); const rq = sent.filter(x => x.method === 'post').pop(); if (!rq || answered.has(rq.id)) continue; answered.add(rq.id);
       const t = rq.request.payload.type; ws.emit({ channel: 'post', data: { id: rq.id, response: { type: 'info', payload: t === 'userFills' ? { type: 'userFills', data: fills } : { type: 'clearinghouseState', data: { assetPositions: [] } } } } }); }
     await pr; }
-  const second = [...(await q.runCycle()), ...(await q.runCycle())]; assert.deepEqual(second.map(p => p.cat).sort(), ['perp', 'stock']);
+  const second = await q.runCycle(); assert.deepEqual(second.map(p => p.cat), ['perp']);
   const posts = [...first, ...second];
   const by = Object.fromEntries(posts.map(p => [p.cat, p.payload]));
   assert.deepEqual(Object.keys(by).sort(), ['perp', 'prediction', 'stock']);

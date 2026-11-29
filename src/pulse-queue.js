@@ -55,7 +55,7 @@ export function createPgPulseStore(db) {
 }
 
 import { isAct } from './perp-pos.js';
-const verified = (e, t = 0) => e.cat === 'perp' ? !!(e.payload && e.payload.item && isAct(e.payload.item.act)) : e.cat === 'stock' ? !!(e.payload && e.payload.item && e.payload.item.pnl) : e.cat === 'prediction' ? !!(e.payload && e.payload.item && (e.payload.item.enr === 1 || t - e.at > 15 * 60000)) : true;   /* a prediction waits for its position lookup (or 15 minutes) so its P&L is the position's */
+const verified = (e, t = 0) => e.cat === 'perp' ? !!(e.payload && e.payload.item && isAct(e.payload.item.act)) : e.cat === 'prediction' ? !!(e.payload && e.payload.item && (e.payload.item.enr === 1 || t - e.at > 15 * 60000)) : true;   /* a prediction waits for its position lookup (or 15 minutes) so its P&L is the position's */
 export function createPulseQueue({ store, now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, intervalMs = 180000, highIntervalMs = 300000, highBacklog = 40,
   maxPerCycle = 3, unverifiedMs = 20 * 60000, maxAgeMs = 3 * 3600000, maxQueued = 5000, keepPublished = 400, onPublish = () => {}, log = () => {}, metrics = null } = {}) {
   const inc = n => { try { metrics?.inc(n); } catch {} };
