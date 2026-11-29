@@ -15,29 +15,29 @@ test('fills of one taker order (same hash) are summed into one trade; small orde
   assert.equal(L.length, 1); assert.equal(L[0].who, T1.toLowerCase()); assert.equal(L[0].side, 'buy'); assert.ok(Math.abs(L[0].usd - (18000 + 24040)) < 1e-6); assert.ok(Math.abs(L[0].sz - 0.7) < 1e-9);
   assert.equal(L[0].room, b58hex(H)); assert.ok(L[0].room.length >= 32);
 });
-test('P&L vs the live mid; no mid -> no P&L; stock coins are kind "stock"', () => {
+test('no verified position -> no P&L; stock coins are kind "stock"', () => {
   const { P, ws, tick, now } = mk();
   ws.emit({ channel: 'trades', data: [{ coin: 'xyz:TSLA', side: 'A', px: '250', sz: '40', time: now(), hash: H, tid: 1, users: [M1, T1] }] });
   tick(3000); P._t.flush(); assert.equal(P.list()[0].kind, 'stock'); assert.equal(P.list()[0].sym, 'TSLA'); assert.equal(P.list()[0].pnl, null);
   ws.emit({ channel: 'allMids', data: { dex: 'xyz', mids: { TSLA: '245' } } });
-  const p = P.list()[0].pnl; assert.equal(p.kind, 'mark'); assert.ok(Math.abs(p.usd - 200) < 1e-9, 'a sell at 250, mid 245 -> +$200');
+  assert.equal(P.list()[0].pnl, null, 'one public fill does not give a position P&L: no figure, nothing invented');
 });
 test('taker fills lookup gives Open Long + leverage, or Close with Hyperliquid closedPnl (realized)', async () => {
   const { P, ws, sent, tick, now } = mk();
   ws.emit({ channel: 'trades', data: [{ coin: 'BTC', side: 'B', px: '60000', sz: '1', time: now(), hash: H, tid: 1, users: [T1, M1] }] }); tick(3000); P._t.flush();
   const pr = P._t.enrichOne(); await Promise.resolve();
   let q = sent.filter(x => x.method === 'post').pop(); assert.equal(q.request.payload.type, 'userFills'); assert.equal(q.request.payload.user, T1.toLowerCase());
-  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'userFills', data: [{ coin: 'BTC', hash: H, dir: 'Open Long', closedPnl: '0' }] } } } });
+  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'userFills', data: [{ coin: 'BTC', hash: H, side: 'B', sz: '1', px: '60000', startPosition: '0', dir: 'Open Long', closedPnl: '0', fee: '1', tid: 1, time: 1 }] } } } });
   await new Promise(r => setTimeout(r, 0));
   q = sent.filter(x => x.method === 'post').pop(); assert.equal(q.request.payload.type, 'clearinghouseState');
-  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'clearinghouseState', data: { assetPositions: [{ position: { coin: 'BTC', leverage: { type: 'cross', value: 10 } } }] } } } } });
-  await pr; const it = P.list()[0]; assert.equal(it.dir, 'Open Long'); assert.equal(it.lev, 10);
+  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'clearinghouseState', data: { assetPositions: [{ position: { coin: 'BTC', szi: '1', entryPx: '60000', leverage: { type: 'cross', value: 10 }, cumFunding: { sinceOpen: '0' } } }] } } } } });
+  await pr; const it = P.list()[0]; assert.equal(it.dir, 'Open Long'); assert.equal(it.act, 'Open Long'); assert.equal(it.lev, 10);
   ws.emit({ channel: 'allMids', data: { mids: { BTC: '61000' } } }); assert.equal(P.list()[0].pnl.kind, 'unrealized'); assert.ok(Math.abs(P.list()[0].pnl.usd - 1000) < 1e-9);
   const H2 = '0x' + 'ef'.repeat(32);
   ws.emit({ channel: 'trades', data: [{ coin: 'BTC', side: 'A', px: '61000', sz: '1', time: now(), hash: H2, tid: 9, users: [M1, T2] }] }); tick(3000); P._t.flush();
   const pr2 = P._t.enrichOne(); await Promise.resolve(); q = sent.filter(x => x.method === 'post').pop();
-  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'userFills', data: [{ coin: 'BTC', hash: H2, dir: 'Close Long', closedPnl: '812.5' }, { coin: 'BTC', hash: H2, dir: 'Close Long', closedPnl: '10' }] } } } });
-  await pr2; const c = P.list().find(x => x.who === T2.toLowerCase()); assert.equal(c.dir, 'Close Long'); assert.equal(c.pnl.kind, 'realized'); assert.equal(c.pnl.usd, 822.5);
+  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'userFills', data: [{ coin: 'BTC', hash: H2, side: 'A', sz: '0.6', px: '61000', startPosition: '1', dir: 'Close Long', closedPnl: '812.5', fee: '2', tid: 5, time: 5 }, { coin: 'BTC', hash: H2, side: 'A', sz: '0.4', px: '61000', startPosition: '0.4', dir: 'Close Long', closedPnl: '10', fee: '1', tid: 6, time: 6 }] } } } });
+  await pr2; const c = P.list().find(x => x.who === T2.toLowerCase()); assert.equal(c.dir, 'Close Long'); assert.equal(c.act, 'Close Long'); assert.equal(c.pnl.kind, 'realized'); assert.equal(c.pnl.usd, 819.5, 'closed P&L 822.5 minus fees 3');
 });
 test('failed lookup leaves a plain Buy/Sell, nothing guessed', async () => {
   const { P, ws, sent, tick, now } = mk();
@@ -46,12 +46,26 @@ test('failed lookup leaves a plain Buy/Sell, nothing guessed', async () => {
   ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'userFills', data: [] } } } }); await pr;
   assert.equal(P.list()[0].dir, null); assert.equal(P.list()[0].lev, null);
 });
-test('Polymarket taker trades: buys get P&L from the CLOB midpoint, sells none; junk rows skipped', async () => {
+test('Polymarket taker trades: P&L from the trader\'s own position (average price), none without it; junk rows skipped', async () => {
   const rows = [{ proxyWallet: T1, side: 'BUY', asset: '123456789', size: '3000', price: '0.62', timestamp: 999, title: 'Fed cuts in Dec?', outcome: 'Yes', name: 'mira', transactionHash: H },
     { proxyWallet: T2, side: 'SELL', asset: '987654321', size: '2000', price: '0.38', timestamp: 998, title: 'BTC 100K', outcome: 'No', pseudonym: 'Ben', transactionHash: '0x' + 'cd'.repeat(32) },
     { proxyWallet: 'bad', side: 'BUY', asset: '1', size: 'x', price: '2', timestamp: 1, transactionHash: 'no' }];
-  const fetch = async u => ({ ok: true, json: async () => u.includes('/trades?') ? rows : u.includes('123456789') ? { mid: '0.70' } : { mid: '0.5' } });
+  const fetch = async u => ({ ok: true, json: async () => u.includes('/trades?') ? rows : u.includes('/positions?') ? (u.toLowerCase().includes(T1.toLowerCase()) ? [{ asset: '123456789', avgPrice: '0.5', size: '3000' }] : [{ asset: '987654321', avgPrice: '0.45', size: '10' }]) : u.includes('123456789') ? { mid: '0.70' } : { mid: '0.5' } });
   const { P } = mk({ fetch }); await P._t.pmPoll(); const L = P.list().filter(x => x.kind === 'predict');
   assert.equal(L.length, 2); const b = L.find(x => x.side === 'buy'), s = L.find(x => x.side === 'sell');
-  assert.equal(b.name, 'mira'); assert.equal(b.sym, 'Yes'); assert.ok(Math.abs(b.usd - 1860) < 1e-9); assert.ok(Math.abs(b.pnl.usd - 240) < 1e-6); assert.equal(s.pnl, null); assert.equal(s.name, 'Ben');
+  assert.equal(b.name, 'mira'); assert.equal(b.sym, 'Yes'); assert.ok(Math.abs(b.usd - 1860) < 1e-9); assert.equal(b.pnl, null, 'no position looked up yet: no figure'); assert.equal(s.name, 'Ben');
+  await P._t.enrichPm(); await P._t.enrichPm(); const L2 = P.list().filter(x => x.kind === 'predict'), b2 = L2.find(x => x.side === 'buy'), s2 = L2.find(x => x.side === 'sell');
+  assert.equal(b2.pnl.kind, 'unrealized'); assert.ok(Math.abs(b2.pnl.usd - 600) < 1e-6, '3000 shares from 0.50, now 0.70'); assert.equal(s2.pnl.kind, 'realized'); assert.ok(Math.abs(s2.pnl.usd + 140) < 1e-6, '2000 shares sold at 0.38 vs 0.45 average');
+});
+
+test('a short that adds to a position: label "Add Short", unrealized P&L from the real position (entry, size, funding), winning and losing', async () => {
+  const { P, ws, sent, tick, now } = mk();
+  ws.emit({ channel: 'trades', data: [{ coin: 'BTC', side: 'A', px: '60000', sz: '1', time: now(), hash: H, tid: 1, users: [M1, T1] }] }); tick(3000); P._t.flush();
+  const pr = P._t.enrichOne(); await Promise.resolve(); let q = sent.filter(x => x.method === 'post').pop();
+  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'userFills', data: [{ coin: 'BTC', hash: H, side: 'A', sz: '1', px: '60000', startPosition: '-1', dir: 'Open Short', closedPnl: '0', fee: '1', tid: 1, time: 1 }] } } } });
+  await new Promise(r => setTimeout(r, 0)); q = sent.filter(x => x.method === 'post').pop(); assert.equal(q.request.payload.type, 'clearinghouseState');
+  ws.emit({ channel: 'post', data: { id: q.id, response: { type: 'info', payload: { type: 'clearinghouseState', data: { assetPositions: [{ position: { coin: 'BTC', szi: '-2', entryPx: '60000', leverage: { type: 'cross', value: 5 }, cumFunding: { sinceOpen: '10' } } }] } } } } });
+  await pr; const it = P.list().find(x => x.who === T1.toLowerCase()); assert.equal(it.act, 'Add Short'); assert.equal(it.dir, 'Open Short'); assert.equal(it.side, 'sell', 'the execution side stays a sell; the position event is a short');
+  ws.emit({ channel: 'allMids', data: { mids: { BTC: '59000' } } }); let p = P.list().find(x => x.who === T1.toLowerCase()).pnl; assert.equal(p.kind, 'unrealized'); assert.equal(p.usd, 1990, '(60000-59000) x 2 minus funding 10');
+  ws.emit({ channel: 'allMids', data: { mids: { BTC: '61000' } } }); p = P.list().find(x => x.who === T1.toLowerCase()).pnl; assert.equal(p.usd, -2010);
 });

@@ -7,6 +7,7 @@ import { createTokLive } from './tok-live.js';
 import { createTokMeta } from './tok-meta.js';
 import { createStocks, STOCKS } from './stocks.js';
 import { createPulseActivity } from './pulse-act.js';
+import { createPulseTrader } from './pulse-trader.js';
 import { createPulseQueue, createPgPulseStore, createMemoryPulseStore, fromActivity } from './pulse-queue.js';
 import { buildPositions, counts as ledgerCounts } from './ledger.js';
 import { createLedgerSync, createPgStore } from './ledger-sync.js';
@@ -199,6 +200,8 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
     ...(pulseQueue ? { onTrade: (it, view) => { const ev = fromActivity(it, view); if (ev) pulseQueue.enqueue(ev); } } : {}),
     mainCoins: [...new Set(['BTC', 'ETH', 'SOL', ...Object.values(VIEW_MARKET_TABLE).filter(t => t.dex === '').map(t => t.venueCoins[0])])],
     stockCoins: [...new Set([...Object.values(VIEW_MARKET_TABLE).filter(t => t.dex === 'xyz').map(t => t.venueCoins[0]), ...STOCKS.filter(x => x[1] === 'equity').map(x => 'xyz:' + x[0])])] }) : null;
+  /* r231 Pulse trader profile (0x traders): public Hyperliquid / Polymarket data for one address, cached 30 s. PULSE_TRADER=0 turns it off. */
+  const pulseTrader = process.env.PULSE_TRADER !== '0' ? createPulseTrader({ fetchImpl: pmFetchImpl || viewFetchImpl, now }) : null;
   /* r225 trading ledger: reads stored events; the historical sync only runs when LEDGER_RPC_URL (server-side, https) is set. Off by default. */
   const ledgerStore = db ? createPgStore(db) : null, ledgerQueue = new Set(); let ledgerSync = null, ledgerTimer = null;
   const ledgerRpcUrl = (cfg.ledgerRpcUrl || process.env.LEDGER_RPC_URL || '').trim();
@@ -222,6 +225,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
       return { ok: dbOk && ready && !shuttingDown, service: 'saturn-perps-data', ready };
     },
     /* PROTECTED (bearer token, disabled when STATUS_TOKEN is unset): the detailed operational view. */
+    pulseTraderApi: pulseTrader ? async q => pulseTrader.get(q.get('addr'), q.get('venue')) : null,
     pulseApi: pulseAct ? async q => { const since = Math.max(0, Number(q.get('since')) || 0); return [200, { ok: true, at: now(), items: pulseAct.list({ since }) }]; } : null,
     ledgerApi: ledgerStore ? async q => {
       const w = String(q.get('w') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) return [400, { ok: false, error: 'bad_wallet' }];

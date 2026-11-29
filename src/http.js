@@ -7,7 +7,7 @@ import { clientIp } from './limits.js';
 
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
-export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null, pulseApi = null, ledgerApi = null }) {
+export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null, pulseApi = null, pulseTraderApi = null, ledgerApi = null }) {
   const cache = new Map(); /* key -> {at, v} ; plus in-flight de-duplication */
   const inflight = new Map();
   async function cached(key, ttlMs, fn) {
@@ -78,6 +78,13 @@ export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth
       if (pulseApi && path === '/v1/pulse/activity') {
         if (limiter(ip + '|pulse-act', 60)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' });
         const [code, body] = await pulseApi(q);
+        return send(res, code, body, { ...cors, 'cache-control': 'no-store' });
+      }
+      /* r231 Pulse trader profile for 0x traders (Hyperliquid / Polymarket public data, src/pulse-trader.js). Read-only. */
+      if (pulseTraderApi && path === '/v1/pulse/trader') {
+        if (req.method !== 'GET') return err(res, 405, 'method_not_allowed', cors);
+        if (limiter(ip + '|pulse-trader', 40)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' });
+        const [code, body] = await pulseTraderApi(q);
         return send(res, code, body, { ...cors, 'cache-control': 'no-store' });
       }
       /* r225 trading ledger: positions rebuilt from stored on-chain events (src/ledger.js). Read-only. */

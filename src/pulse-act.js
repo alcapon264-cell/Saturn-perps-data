@@ -1,3 +1,4 @@
+import { classifyFills, unrealized } from './perp-pos.js';
 /* r224 Pulse activity: big public trades from Saturn's other markets, for the Pulse feed. READ-ONLY (no keys, no signing, no orders).
  * Perps  : Hyperliquid main perps — public `trades` WebSocket. Fills of one taker order share a hash and are summed into one trade.
  * Stocks : Hyperliquid Trade.xyz equity markets (dex 'xyz') — same stream.
@@ -28,6 +29,7 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   const agg = new Map();             /* hash -> pending fill group */
   const pmMid = new Map();           /* token -> {mid, at} */
   const queue = [];                  /* enrichment */
+  const pmq = [];                    /* Polymarket position lookups */
   let ws = null, open = false, openAt = 0, closeLogs = 0, errLogs = 0, retry = 1000, rt = null, hb = null, lastMsg = 0, postId = 1, running = false, pmTimer = null, enTimer = null, flushTimer = null;
   const pend = new Map();            /* post id -> resolve */
   const stats = { hlMsgs: 0, fills: 0, perps: 0, stocks: 0, pm: 0, enrichOk: 0, enrichFail: 0, pmErr: 0, lastErr: null };
@@ -100,15 +102,20 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
     if (!fills) { stats.enrichFail++; return; }
     const mine = fills.filter(f => f && f.hash === it.hash && f.coin === it.coin);
     if (!mine.length) { stats.enrichFail++; return; }
-    const dir = clean(mine[0].dir, 20); let cp = 0, any = false; for (const f of mine) { const v = num(f.closedPnl); if (v != null) { cp += v; any = true; } }
-    it.dir = /^(Open|Close) (Long|Short)$/.test(dir) ? dir : null;
-    if (it.dir && it.dir.startsWith('Close') && any) it.closedPnl = cp;
+    const c = classifyFills(mine);                       /* position event from the signed position before/after the fills, never from Buy/Sell */
+    if (!c) { stats.enrichFail++; return; }
+    it.act = c.act; it.dir = c.dir; it.fee = c.fee; it.startPos = c.start; it.endPos = c.end;
+    if (c.closing && c.net !== null) { it.closedPnl = c.net; it.grossPnl = c.closedPnl; it.entryPx = c.entryPx; }
     stats.enrichOk++;
-    if (it.dir && it.dir.startsWith('Open')) {
-      const c = await post(isStock(it.coin) ? { type: 'clearinghouseState', user: it.who, dex: 'xyz' } : { type: 'clearinghouseState', user: it.who });
-      const ap = c && c.payload && c.payload.data && Array.isArray(c.payload.data.assetPositions) ? c.payload.data.assetPositions : [];
+    if (c.end !== 0) {                                  /* a position remains: read it (size, entry, leverage, funding) for its own unrealized P&L */
+      const q = await post(isStock(it.coin) ? { type: 'clearinghouseState', user: it.who, dex: 'xyz' } : { type: 'clearinghouseState', user: it.who });
+      const ap = q && q.payload && q.payload.data && Array.isArray(q.payload.data.assetPositions) ? q.payload.data.assetPositions : [];
       const p = ap.map(x => x && x.position).find(x => x && (x.coin === it.coin || x.coin === it.coin.replace(/^xyz:/, '')));
-      const lv = p && p.leverage ? num(p.leverage.value) : null; if (lv > 0 && lv <= 100) it.lev = Math.round(lv);
+      if (p) {
+        const lv = p.leverage ? num(p.leverage.value) : null; if (lv > 0 && lv <= 100) it.lev = Math.round(lv);
+        const szi = num(p.szi), ep = num(p.entryPx), fund = p.cumFunding ? num(p.cumFunding.sinceOpen) : null;
+        if (szi !== null && ep > 0 && Math.abs(szi) > 0 && (szi > 0) === (c.end > 0)) it.pos = { szi, entryPx: ep, funding: fund || 0 };
+      }
     }
   }
 
@@ -125,8 +132,8 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
         const usd = size * price; if (usd < minPm) continue;
         const who = ADDR.test(x.proxyWallet || '') ? x.proxyWallet.toLowerCase() : null; if (!who) continue;
         const id = 'm_' + hash + '_' + tok.slice(-10);
-        add({ id, kind: 'predict', at: ts * 1000, who, name: clean(x.name, 30) || clean(x.pseudonym, 30) || null, sym: clean(x.outcome, 24) || '?', title: clean(x.title, 120), slug: clean(x.eventSlug || x.slug, 200),
-          icon: /^https:\/\/[a-z0-9.-]+\//i.test(x.icon || '') ? String(x.icon).slice(0, 300) : null, token: tok, side: x.side === 'BUY' ? 'buy' : 'sell', sz: size, px: price, usd, hash, room: b58hex(hash) });
+        const pit = { id, kind: 'predict', at: ts * 1000, who, name: clean(x.name, 30) || clean(x.pseudonym, 30) || null, sym: clean(x.outcome, 24) || '?', title: clean(x.title, 120), slug: clean(x.eventSlug || x.slug, 200),
+          icon: /^https:\/\/[a-z0-9.-]+\//i.test(x.icon || '') ? String(x.icon).slice(0, 300) : null, token: tok, side: x.side === 'BUY' ? 'buy' : 'sell', sz: size, px: price, usd, hash, room: b58hex(hash) }; add(pit); { const st = byId.get(id); if (st && !st.enr && !st.pos && pmq.length < 80 && !pmq.includes(st)) pmq.push(st); }
       }
       stats.pm = items.filter(i => i.kind === 'predict').length;
       /* current prices for the buys on show */
@@ -136,16 +143,32 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
     } catch (e) { stats.pmErr++; stats.lastErr = 'pm ' + String(e && e.message || e).slice(0, 60); }
   }
 
+  /* the trader's own position in this outcome (average price, size) gives the P&L of the position, not of one fill */
+  async function enrichPm() {
+    while (pmq.length && now() - pmq[0].at > 900000) pmq.shift();
+    const it = pmq.sort((a, b) => b.usd - a.usd).shift(); if (!it) return false;
+    try {
+      const rows = await getJson(PM_DATA + '/positions?user=' + it.who + '&sizeThreshold=0&limit=100');
+      const p = (Array.isArray(rows) ? rows : []).find(x => x && String(x.asset) === it.token); const avg = p ? num(p.avgPrice) : null, size = p ? num(p.size) : null;
+      if (avg > 0 && avg < 1 && size >= 0) it.pos = { avg, size };
+    } catch { stats.pmErr++; }
+    it.enr = 1; return true;
+  }
+
   /* ---------- output ---------- */
   function pnl(it) {
     const t = now();
-    if (it.kind === 'predict') { if (it.side !== 'buy') return null; const m = pmMid.get(it.token); if (!m || t - m.at > 300000) return null;
-      return { kind: 'unrealized', usd: it.sz * (m.mid - it.px), pct: (m.mid / it.px - 1) * 100, now: m.mid, at: m.at }; }
-    if (it.closedPnl != null) { const cost = it.usd; return { kind: 'realized', usd: it.closedPnl, pct: cost > 0 ? it.closedPnl / cost * 100 : null, at: t }; }
+    if (it.kind === 'predict') {
+      if (!it.pos) return null;                          /* no verified position of this trader -> no figure */
+      if (it.side === 'sell') { const usd = it.sz * (it.px - it.pos.avg); return { kind: 'realized', usd, pct: (it.px / it.pos.avg - 1) * 100, entry: it.pos.avg, at: t }; }
+      const m = pmMid.get(it.token); if (!m || t - m.at > 300000 || !(it.pos.size > 0)) return null;
+      return { kind: 'unrealized', usd: it.pos.size * (m.mid - it.pos.avg), pct: (m.mid / it.pos.avg - 1) * 100, now: m.mid, entry: it.pos.avg, at: m.at };
+    }
+    if (it.closedPnl != null) { const cost = it.entryPx > 0 ? it.sz * it.entryPx : it.usd; return { kind: 'realized', usd: it.closedPnl, pct: cost > 0 ? it.closedPnl / cost * 100 : null, entry: it.entryPx > 0 ? it.entryPx : null, at: t }; }
+    if (!it.pos) return null;                          /* no verified position, no figure (a single fill does not give a lifetime P&L) */
     const m = mids.get(it.coin); if (!m || t - m.at > 120000) return null;
-    const long = it.dir ? /Long$/.test(it.dir) : it.side === 'buy', d = long ? 1 : -1;
-    if (it.dir && it.dir.startsWith('Close')) return null;
-    return { kind: it.dir ? 'unrealized' : 'mark', usd: it.sz * (m.px - it.px) * d, pct: (m.px / it.px - 1) * 100 * d, now: m.px, at: m.at };
+    const u = unrealized({ szi: it.pos.szi, entryPx: it.pos.entryPx, mark: m.px, funding: it.pos.funding });
+    return u ? { kind: 'unrealized', usd: u.usd, pct: u.pct, now: m.px, entry: it.pos.entryPx, at: m.at } : null;
   }
   function list({ since = 0, kind = null, limit = 150 } = {}) {
     return items.filter(i => i.at > since && (!kind || i.kind === kind)).slice(0, limit).map(i => ({ ...i, pnl: pnl(i) }));
@@ -153,11 +176,11 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   return Object.freeze({
     start() { if (running) return; running = true; connect();
       hb = setIntervalImpl(() => { if (ws && open) { if (now() - lastMsg > 70000) { try { ws.close(); } catch {} } else try { ws.send('{"method":"ping"}'); } catch {} } }, 30000);
-      flushTimer = setIntervalImpl(flush, 1000); enTimer = setIntervalImpl(() => { enrichOne().catch(() => {}); }, 4000);
+      flushTimer = setIntervalImpl(flush, 1000); enTimer = setIntervalImpl(() => { (queue.length ? enrichOne() : enrichPm()).catch(() => {}); }, 4000);
       pmTimer = setIntervalImpl(() => { pmPoll().catch(() => {}); }, 20000); pmPoll().catch(() => {});
       for (const x of [hb, flushTimer, enTimer, pmTimer]) if (x && x.unref) x.unref(); },
     stop() { running = false; for (const x of [hb, flushTimer, enTimer, pmTimer]) if (x) clearIntervalImpl(x); if (rt) clearTimeoutImpl(rt); rt = null; const s = ws; ws = null; try { s && s.close(); } catch {} },
     list, stats: () => ({ ...stats, items: items.length, mids: mids.size, open, queue: queue.length }),
-    _t: { fill, flush, handle, pmPoll, enrichOne, items, mids, pmMid, queue }
+    _t: { fill, flush, handle, pmPoll, enrichOne, enrichPm, items, mids, pmMid, queue }
   });
 }
