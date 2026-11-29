@@ -207,7 +207,8 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
   /* r225 trading ledger: reads stored events; the historical sync only runs when LEDGER_RPC_URL (server-side, https) is set. Off by default. */
   const ledgerStore = db ? createPgStore(db) : null, ledgerQueue = new Set(); let ledgerSync = null, ledgerTimer = null;
   const ledgerRpcUrl = (cfg.ledgerRpcUrl || process.env.LEDGER_RPC_URL || '').trim();
-  if (ledgerStore && ledgerRpcUrl) { try { ledgerSync = createLedgerSync({ store: ledgerStore, rpc: createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }), log }); } catch (e) { log('ledger disabled:', e.message); } }
+  let ledgerRpc = null;
+  if (ledgerStore && ledgerRpcUrl) { try { ledgerRpc = createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }); ledgerSync = createLedgerSync({ store: ledgerStore, rpc: ledgerRpc, log }); } catch (e) { log('ledger disabled:', e.message); } }
   const handler = createHttpHandler({
     cfg, store: readStore, limiter, now, metrics, gateway, hlGateway, pyth, pm, pmWallet, pmTrade, isShuttingDown: () => shuttingDown,
     livePx: () => (now() - pxLive.at <= 5000 ? { at: pxLive.at, prices: pxLive.m, source: 'hyperliquid:allMids' } : null),
@@ -234,7 +235,10 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
       const w = String(q.get('w') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
       try { const st = await ledgerStore.getState(w), evs = await ledgerStore.events(w), pos = buildPositions(evs, { own: [w] });
         if (ledgerSync && (!st || !st.done || now() - (st.updatedAt || 0) > 60000) && ledgerQueue.size < 200) ledgerQueue.add(w);
-        return [200, { ok: true, wallet: w, sync: { enabled: !!ledgerSync, status: st ? st.status : (ledgerSync ? 'queued' : 'disabled'), done: !!(st && st.done), txCount: st ? st.txCount : 0, error: st && st.err ? st.err : null, gaps: st ? Object.keys(st.failed || {}).length : 0, updatedAt: st ? st.updatedAt : null },
+        return [200, { ok: true, wallet: w, sync: { enabled: !!ledgerSync, status: st ? st.status : (ledgerSync ? 'queued' : 'disabled'), done: !!(st && st.done), txCount: st ? st.txCount : 0, error: st && st.err ? st.err : null, gaps: st ? Object.keys(st.failed || {}).length : 0, updatedAt: st ? st.updatedAt : null,
+            /* r279 completeness: one explicit state, the cursor, and the signatures that could not be fetched (checkable in an explorer) */
+            state: !ledgerSync ? 'provider_unavailable' : !st ? 'indexing' : st.status === 'error' ? 'provider_unavailable' : !st.done ? 'indexing' : (Object.keys(st.failed || {}).length ? 'partial_with_failures' : (st.txCount ? 'complete' : 'no_history')),
+            indexedFrom: st ? st.before || null : null, newest: st ? st.newest || null : null, stuck: st ? st.stuck || 0 : 0, failedSignatures: st ? Object.keys(st.failed || {}).slice(0, 25) : [], rpc: ledgerRpc ? ledgerRpc.stats() : null },
           counts: ledgerCounts(pos), positions: pos.slice(0, 300) }]; }
       catch { return [503, { ok: false, error: 'ledger_unavailable' }]; } } : null,
     stocksApi: async () => { const r = await stocks.get(); return [r.ok ? 200 : 503, r]; },
