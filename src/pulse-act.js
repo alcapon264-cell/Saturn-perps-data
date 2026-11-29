@@ -153,7 +153,7 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
       const toks = [...new Set(items.filter(i => i.kind === 'predict' && i.side === 'buy').map(i => i.token))].filter(t => { const c = pmMid.get(t); return !c || now() - c.at > 60000; }).slice(0, 25);
       await Promise.all(toks.map(async t => { try { const m = await getJson(PM_CLOB + '/midpoint?token_id=' + t); const v = num(m && m.mid); if (v >= 0 && v <= 1) pmMid.set(t, { mid: v, at: now() }); } catch {} }));
       if (pmMid.size > 2000) pmMid.clear();
-    } catch (e) { stats.pmErr++; stats.lastErr = 'pm ' + String(e && e.message || e).slice(0, 60); }
+    } catch (e) { stats.pmErr++; stats.pmLastErr = String(e && e.message || e).slice(0, 80); }
   }
 
   /* the trader's own position in this outcome (average price, size) gives the P&L of the position, not of one fill */
@@ -189,7 +189,7 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   return Object.freeze({
     start() { if (running) return; running = true; connect();
       hb = setIntervalImpl(() => { if (ws && open) { if (now() - lastMsg > 70000) { try { ws.close(); } catch {} } else try { ws.send('{"method":"ping"}'); } catch {} } }, 30000);
-      flushTimer = setIntervalImpl(flush, 1000); if (hlInfo) { midsPoll().catch(() => {}); midTimer = setIntervalImpl(() => { midsPoll().catch(() => {}); }, 5000); } statTimer = setIntervalImpl(() => { try { log('pulse-act: stats ' + JSON.stringify({ ...stats, items: items.length, queue: queue.length, mids: mids.size })); } catch {} }, 60000); enTimer = setIntervalImpl(() => { (queue.length ? enrichOne() : enrichPm()).catch(() => {}); }, 1500);   /* r234: trades arrive faster than one read per 4 s, so most published rows never got their position */
+      flushTimer = setIntervalImpl(flush, 1000); if (hlInfo) { midsPoll().catch(() => {}); midTimer = setIntervalImpl(() => { midsPoll().catch(() => {}); }, 5000); } statTimer = setIntervalImpl(() => { try { log('pulse-act: stats ' + JSON.stringify({ ...stats, items: items.length, queue: queue.length, mids: mids.size })); } catch {} }, 60000); enTimer = setIntervalImpl(() => { (queue.length ? enrichOne() : enrichPm()).catch(() => {}); }, 3000);   /* r239: 3 s keeps userFills under Hyperliquid's per-IP weight limit; r234: trades arrive faster than one read per 4 s, so most published rows never got their position */
       pmTimer = setIntervalImpl(() => { pmPoll().catch(() => {}); }, 20000); pmPoll().catch(() => {});
       for (const x of [hb, flushTimer, statTimer, midTimer, enTimer, pmTimer]) if (x && x.unref) x.unref(); },
     stop() { running = false; for (const x of [hb, flushTimer, statTimer, midTimer, enTimer, pmTimer]) if (x) clearIntervalImpl(x); if (rt) clearTimeoutImpl(rt); rt = null; const s = ws; ws = null; try { s && s.close(); } catch {} },
