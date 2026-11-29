@@ -21,7 +21,7 @@ const clean = (v, n = 120) => typeof v === 'string' ? v.replace(/[\u0000-\u001f<
 
 export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalThis.fetch, now = Date.now, log = () => {}, mainCoins = [], stockCoins = [],
   setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval,
-  minPerp = 25000, minStock = 5000, minPm = 500, maxItems = 300 } = {}) {
+  minPerp = 25000, minStock = 5000, minPm = 500, maxItems = 300, onTrade = null, hookMin = 500 } = {}) {
   const items = [];                  /* newest first */
   const byId = new Map();
   const mids = new Map();            /* coin -> {px, at} */
@@ -35,7 +35,12 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   const stk = [...new Set(stockCoins)].filter(c => /^xyz:[A-Z0-9]{1,12}$/.test(c)).slice(0, 80);
   const isStock = c => c.startsWith('xyz:');
 
-  function add(it) { if (byId.has(it.id)) return; byId.set(it.id, it); items.unshift(it); items.sort((a, b) => b.at - a.at); while (items.length > maxItems) byId.delete(items.pop().id); }
+  const hooked = new Set();
+  /* r230: every verified trade of at least hookMin USD (default $500) is offered once to the Pulse publishing queue, also the ones below the old list floors.
+   * view() gives the row as Pulse shows it (with its P&L at that moment), so what is published is what the data says when the cycle runs. */
+  function hook(it) { if (!onTrade || !(it.usd >= hookMin) || hooked.has(it.id)) return; hooked.add(it.id); if (hooked.size > 20000) hooked.delete(hooked.keys().next().value); try { onTrade(it, () => ({ ...it, pnl: pnl(it) })); } catch {} }
+  function add(it) { hook(it); if (byId.has(it.id)) return; byId.set(it.id, it);
+     items.unshift(it); items.sort((a, b) => b.at - a.at); while (items.length > maxItems) byId.delete(items.pop().id); }
 
   /* ---------- Hyperliquid ---------- */
   function connect() {
@@ -74,11 +79,11 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   function flush() {
     const t = now();
     for (const [k, g] of agg) { if (t - g.last < 2500) continue; agg.delete(k);
-      const stock = isStock(g.coin), min = stock ? minStock : minPerp; if (g.ntl < min) continue;
+      const stock = isStock(g.coin), min = stock ? minStock : minPerp; if (g.ntl < Math.min(min, onTrade ? hookMin : min)) continue;
       const id = (stock ? 's_' : 'p_') + (g.hash || k).slice(0, 80) + (g.hash ? '_' + g.coin : '');
       const it = { id, kind: stock ? 'stock' : 'perp', at: g.t, who: g.taker, name: null, sym: stock ? g.coin.slice(4) : g.coin, coin: g.coin, side: g.side === 'B' ? 'buy' : 'sell',
         sz: g.sz, px: g.ntl / g.sz, usd: g.ntl, dir: null, lev: null, closedPnl: null, hash: g.hash, room: g.hash ? b58hex(g.hash) : null };
-      add(it); stats[stock ? 'stocks' : 'perps']++;
+      if (g.ntl >= min) { add(it); stats[stock ? 'stocks' : 'perps']++; } else hook(it);
       if (g.hash && queue.length < 40) queue.push(it);
     }
   }

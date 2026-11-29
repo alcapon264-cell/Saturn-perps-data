@@ -7,6 +7,7 @@ import { createTokLive } from './tok-live.js';
 import { createTokMeta } from './tok-meta.js';
 import { createStocks, STOCKS } from './stocks.js';
 import { createPulseActivity } from './pulse-act.js';
+import { createPulseQueue, createPgPulseStore, createMemoryPulseStore, fromActivity } from './pulse-queue.js';
 import { buildPositions, counts as ledgerCounts } from './ledger.js';
 import { createLedgerSync, createPgStore } from './ledger-sync.js';
 import { createSolRpc } from './ledger-rpc.js';
@@ -187,9 +188,15 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
   const tokLiveRef = { v: null };
   const stocks = stocksRef.v = createStocks({ fetchImpl: iconFetchImpl, now, keyHeader: cfg.jupiterKeyHeader, key: cfg.jupiterKey, log, setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl });
   const tokMeta = createTokMeta({ fetchImpl: viewFetchImpl, now, tok: () => tokLiveRef.v });
+  /* r230 Pulse publishing queue: durable (migration 008), at most 3 posts per cycle (PULSE_PUBLISH_MS, default 3 min; PULSE_PUBLISH_HIGH_MS, default 5 min, used while the backlog is >= PULSE_HIGH_BACKLOG). PULSE_QUEUE=0 = old immediate publishing. */
+  const numEnv = (k, d) => { const n = Number(process.env[k]); return Number.isFinite(n) && n > 0 ? n : d; };
+  const pulseQueue = process.env.PULSE_QUEUE !== '0' ? createPulseQueue({ store: db ? createPgPulseStore(db) : createMemoryPulseStore(), now, setTimeoutImpl, clearTimeoutImpl, log, metrics,
+    intervalMs: numEnv('PULSE_PUBLISH_MS', 180000), highIntervalMs: numEnv('PULSE_PUBLISH_HIGH_MS', 300000), highBacklog: numEnv('PULSE_HIGH_BACKLOG', 40),
+    onPublish: posts => { try { tokLiveRef.v && tokLiveRef.v.broadcastPosts(posts); } catch {} } }) : null;
   /* r224 Pulse activity (perps / stocks / predictions big trades). PULSE_ACT=0 turns it off. */
   const pulseAct = WebSocketClient && process.env.PULSE_ACT !== '0' ? createPulseActivity({ WebSocketImpl: WebSocketClient, fetchImpl: pmFetchImpl || viewFetchImpl, now, log,
     setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl,
+    ...(pulseQueue ? { onTrade: (it, view) => { const ev = fromActivity(it, view); if (ev) pulseQueue.enqueue(ev); } } : {}),
     mainCoins: [...new Set(['BTC', 'ETH', 'SOL', ...Object.values(VIEW_MARKET_TABLE).filter(t => t.dex === '').map(t => t.venueCoins[0])])],
     stockCoins: [...new Set([...Object.values(VIEW_MARKET_TABLE).filter(t => t.dex === 'xyz').map(t => t.venueCoins[0]), ...STOCKS.filter(x => x[1] === 'equity').map(x => 'xyz:' + x[0])])] }) : null;
   /* r225 trading ledger: reads stored events; the historical sync only runs when LEDGER_RPC_URL (server-side, https) is set. Off by default. */
@@ -249,7 +256,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
   const wss = new WebSocketServer({ noServer: true, maxPayload: cfg.ws.maxPayload });
   /* r158: Discover token list live prices (src/tok-live.js) on its own path; TOK_LIVE=0 turns it off */
   const tokLive = WebSocketClient && process.env.TOK_LIVE !== '0' ? createTokLive({ WebSocketImpl: WebSocketClient, ...(tokLiveUrls ? { urls: tokLiveUrls } : {}),
-    upstreams: String(process.env.TOK_LIVE_UPSTREAMS || 'pumpapi').split(',').map(x => x.trim()), now, setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl, log, metrics, record: process.env.TOK_RECORD !== '0' }) : null;
+    upstreams: String(process.env.TOK_LIVE_UPSTREAMS || 'pumpapi').split(',').map(x => x.trim()), now, setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl, log, metrics, record: process.env.TOK_RECORD !== '0', pulseQueue }) : null;
   tokLiveRef.v = tokLive;
   /* r200: look up each new launch's picture right away (its metadata uri is in the launch itself) and push it to the New tab */
   if (tokLive && tokLive.onNew) tokLive.onNew(toks => { const ms = toks.map(x => x.mint); if (!ms.length) return;
@@ -291,6 +298,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
 
   async function init() {
     await migrate(db, migrationFiles);
+    if (pulseQueue) { try { await pulseQueue.start(); } catch (e) { log('pulse-queue: start failed (queue runs from memory until the store works)', String(e && e.message || e).slice(0, 120)); } }   /* never blocks the app */
     await store.ensureMarkets();
     await becomeLeader();
     ready = true; lastInitError = null;
@@ -330,7 +338,7 @@ export function createApp({ cfg, db, readerDb = null, fetchImpl = globalThis.fet
   async function shutdown() {
     if (shuttingDown) return; shuttingDown = true;
     timers.forEach(t => clearIntervalImpl(t)); if (initTimer) clearTimeoutImpl(initTimer);
-    await recorder.stop().catch(() => {}); await view.stopLeader().catch(() => {}); try { hlWs && hlWs.stop(); } catch {} try { tokLive && tokLive.stop(); } catch {} try { pulseAct && pulseAct.stop(); } catch {} if (ledgerTimer) clearIntervalImpl(ledgerTimer); try { stocks.stop(); } catch {} if (liveTimer) clearIntervalImpl(liveTimer);
+    await recorder.stop().catch(() => {}); await view.stopLeader().catch(() => {}); try { hlWs && hlWs.stop(); } catch {} try { tokLive && tokLive.stop(); } catch {} try { pulseAct && pulseAct.stop(); } catch {} try { pulseQueue && pulseQueue.stop(); } catch {} if (ledgerTimer) clearIntervalImpl(ledgerTimer); try { stocks.stop(); } catch {} if (liveTimer) clearIntervalImpl(liveTimer);
     hub.closeAll();
     await new Promise(r => server.close(() => r()));
     await db.close().catch(() => {}); if (readerDb) await readerDb.close().catch(() => {});

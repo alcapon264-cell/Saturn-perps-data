@@ -25,7 +25,7 @@ const pos = v => { const n = typeof v === 'string' ? Number(v) : v; return typeo
 
 export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpportal'], urls = {}, now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout,
   setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, log = () => {}, metrics = null, maxPerClient = 40, maxMints = 3000, coalesceMs = 250,
-  graceMs = 30000, silentMs = 90000, statsMs = 60000, record = false, pulsePolicy = null, recWallets = 20000, recPerWallet = 100, recMints = 40000, recTotal = 80000, pxPerMint = 3600, pxTotal = 250000 } = {}) {
+  graceMs = 30000, silentMs = 90000, statsMs = 60000, record = false, pulsePolicy = null, pulseQueue = null, recWallets = 20000, recPerWallet = 100, recMints = 40000, recTotal = 80000, pxPerMint = 3600, pxTotal = 250000 } = {}) {
   const inc = n => { try { metrics?.inc(n); } catch {} };
   const U = upstreams.filter(k => k === 'pumpapi' || k === 'pumpportal').map(kind => ({ kind, url: kind === 'pumpapi' ? (urls.pumpapi || PUMPAPI_URL) : (urls.pumpportal || PUMPPORTAL_URL),
     ws: null, open: false, retry: 1000, rt: null, lastMsg: 0, opens: 0, msgs: 0, matched: 0, subscribed: new Set(), lastErr: null }));
@@ -204,11 +204,24 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
     if (ev.kind === 'trade') { const mcUsd = Number((A_RX.mcu.exec(h) || [])[1]) || (act && act.mcu) || null, px = Number(g(RX.px, h));
       rec = { type: 'trade', mint: ev.mint, sig: ev.sig, w: ev.w, side: ev.side, sol: ev.sol, tok: ev.tok, p: px > 0 ? px : (ev.tok > 0 ? ev.sol / ev.tok : null), at: ev.at, src: 'policy', name: meta.n || null, symbol: meta.s || null, mcUsd: mcUsd > 0 ? mcUsd : null, usd: ev.usd, pol: 1 }; inc('pulse_pol_trade'); }
     else { rec = { type: 'milestone', mint: ev.mint, w: ev.w, sig: ev.sig, ms: ev.ms, level: ev.level, profitUsd: ev.profitUsd, costUsd: ev.costUsd, pct: ev.pct, pos: ev.pos, at: ev.at, name: meta.n || null, symbol: meta.s || null, mcUsd: act && act.mcu > 0 ? act.mcu : null, p: lp ? lp.p : null, pol: 1 }; inc('pulse_pol_milestone'); }
+    rec.cat = 'token';
+    if (pulseQueue) {   /* r230: qualifying activity goes to the durable publishing queue; it reaches clients in controlled cycles (broadcastPosts) */
+      const q = ev.kind === 'trade' ? { id: 'tk_' + ev.sig + '_' + ev.mint.slice(0, 8) + '_' + String(ev.w || '').slice(0, 8) + '_' + ev.side, cls: 'trade', mag: ev.usd }
+        : { id: 'tkm_' + ev.pos + '_' + ev.ms + '_' + ev.level, cls: ev.ms, mag: ev.profitUsd };
+      pulseQueue.enqueue({ ...q, cat: 'token', at: (ev.at > 0 ? ev.at : Math.floor(now() / 1000)) * 1000, payload: rec }); return;
+    }
     POL.push(rec); if (POL.length > 300) POL.shift();
     const msg = JSON.stringify(rec), t = now();
     for (const [ws, c] of clients) { if (!c.pulse || !c.trades || ws.readyState !== 1) continue;
       if (t - c.tw > 1000) { c.tw = t; c.tn = 0; } if (++c.tn > 30) { inc('tok_trade_rate_drop'); continue; }
       if ((ws.bufferedAmount || 0) > 256 * 1024) continue; try { ws.send(msg); sent++; inc('tok_pulse_pub'); } catch {} }
+  }
+  /* r230: the posts of one publishing cycle -> every Pulse client, in chronological order (3 at most per cycle) */
+  function broadcastPosts(posts) {
+    const t = now();
+    for (const [ws, c] of clients) { if (!c.pulse || !c.trades || ws.readyState !== 1) continue;
+      for (const p of posts) { if ((ws.bufferedAmount || 0) > 256 * 1024) break; try { ws.send(JSON.stringify(p.payload || p)); sent++; inc('tok_pulse_pub'); } catch {} } }
+    return t;
   }
   function handle(u, raw) {
     let s; try { s = typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8'); } catch { return; }
@@ -284,7 +297,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
   }
   function attach(ws, { ip } = {}) {
     const c = { mints: new Set(), wallets: new Set(), trades: false, bigMin: 0, ip, sent: 0, msgs: 0, winAt: now(), tw: now(), tn: 0 }; clients.set(ws, c); inc('tok_client_open');
-    try { ws.send(JSON.stringify({ type: 'hello', max: maxPerClient })); } catch {}
+    try { ws.send(JSON.stringify({ type: 'hello', max: maxPerClient, ...(pulseQueue ? { pq: 1 } : {}) })); } catch {}
     on(ws, 'message', raw => {
       const t = now(); if (t - c.winAt > 10000) { c.winAt = t; c.msgs = 0; } if (++c.msgs > 30) { inc('tok_client_rate'); return; }
       let m; try { m = JSON.parse(typeof raw === 'string' ? raw : Buffer.from(raw && raw.data !== undefined ? raw.data : raw).toString('utf8')); } catch { return; }
@@ -294,7 +307,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
         /* r200: newFeed = every Pump.fun launch pushed the moment it happens (Discover > New) */
         c.newFeed = m.newFeed === true; if (c.newFeed && !wasNew) { try { ws.send(JSON.stringify({ type: 'newtoks', tokens: feed('new') })); } catch {} reconcile(); }
         c.bigMin = c.trades && !c.pulse && Number(m.bigMin) >= BIG_STORE_MIN ? Math.min(1000, Number(m.bigMin)) : 0;
-        if (c.pulse && !wasPulse) { for (const r of POL.slice(-150)) { try { ws.send(JSON.stringify({ ...r, recent: true })); } catch {} } reconcile(); }
+        if (c.pulse && !wasPulse) { for (const r of (pulseQueue ? pulseQueue.recent(150).map(p => p.payload) : POL.slice(-150))) { try { ws.send(JSON.stringify({ ...r, recent: true })); } catch {} } reconcile(); }
         setWallets(c, Array.isArray(m.wallets) ? m.wallets : []); const before = new Set(c.mints); setMints(c, m.mints);
         /* r163: on (re)subscribe -> recent big buys at once, and the last known price of every newly watched token */
         if (c.bigMin && was !== c.bigMin) { for (const r of (c.bigMin >= 3 ? BIG5 : BIG).filter(x => x.sol >= c.bigMin).slice(c.bigMin >= 3 ? -150 : -60)) { try { ws.send(JSON.stringify({ ...r, recent: true })); } catch {} } }
@@ -314,6 +327,6 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
       st = setIntervalImpl(() => { if (clients.size || ref.size) log('tok-live: ' + JSON.stringify(stats())); }, statsMs); if (st && st.unref) st.unref();
       log('tok-live: started ' + U.map(u => u.kind).join('+')); },
     stop() { running = false; if (hb) clearIntervalImpl(hb); if (st) clearIntervalImpl(st); if (flushT) clearTimeoutImpl(flushT); flushT = null; U.forEach(closeUp); for (const ws of clients.keys()) { try { ws.close(); } catch {} } clients.clear(); ref.clear(); },
-    attach, stats, walletTrades, meta, candles, feed, onNew: f => { newHooks.add(f); return () => newHooks.delete(f); }, pushMeta, recSince: () => recSince, recording: () => record, _U: U, _flush: flush, _beat: beat
+    attach, broadcastPosts, stats, walletTrades, meta, candles, feed, onNew: f => { newHooks.add(f); return () => newHooks.delete(f); }, pushMeta, recSince: () => recSince, recording: () => record, _U: U, _flush: flush, _beat: beat
   });
 }
