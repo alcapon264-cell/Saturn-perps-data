@@ -199,7 +199,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     onPublish: posts => { try { tokLiveRef.v && tokLiveRef.v.broadcastPosts(posts); } catch {} } }) : null;
   /* r224 Pulse activity (perps / stocks / predictions big trades). PULSE_ACT=0 turns it off. */
   const hlInfoFail = { n: 0, last: null };
-  const pulseAct = WebSocketClient && process.env.PULSE_ACT !== '0' ? createPulseActivity({ WebSocketImpl: WebSocketClient, fetchImpl: pmFetchImpl || viewFetchImpl, hlInfoFailRef: () => ({ ...hlInfoFail }), hlInfo: createHlInfo({ fetchImpl: pmFetchImpl || viewFetchImpl, onFail: m => { hlInfoFail.n++; hlInfoFail.last = m; } }), now, log,
+  const pulseAct = WebSocketClient && process.env.PULSE_ACT !== '0' ? createPulseActivity({ minPerp: Number(process.env.PULSE_MIN_PERP) || 10000, minStock: Number(process.env.PULSE_MIN_STOCK) || 2500, minPm: Number(process.env.PULSE_MIN_PM) || 2500, WebSocketImpl: WebSocketClient, fetchImpl: pmFetchImpl || viewFetchImpl, hlInfoFailRef: () => ({ ...hlInfoFail }), hlInfo: createHlInfo({ fetchImpl: pmFetchImpl || viewFetchImpl, onFail: m => { hlInfoFail.n++; hlInfoFail.last = m; } }), now, log,
     setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl,
     ...(pulseQueue ? { onTrade: (it, view) => { const ev = fromActivity(it, view); if (ev) pulseQueue.enqueue(ev); } } : {}),
     mainCoins: [...new Set(['BTC', 'ETH', 'SOL', ...Object.values(VIEW_MARKET_TABLE).filter(t => t.dex === '').map(t => t.venueCoins[0])])],

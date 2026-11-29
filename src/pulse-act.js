@@ -46,7 +46,9 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
     { const k = it.who + '|' + (it.coin || it.sym) + '|' + it.side, last = recentTr.get(k), t = now(); if (last && t - last < 20 * 60000) return; recentTr.set(k, t); if (recentTr.size > 5000) recentTr.delete(recentTr.keys().next().value); }
     hooked.add(it.id); if (hooked.size > 20000) hooked.delete(hooked.keys().next().value); try { onTrade(it, () => ({ ...it, pnl: pnl(it) })); } catch {} }
   function add(it) { hook(it); if (byId.has(it.id)) return; byId.set(it.id, it);
-     items.unshift(it); items.sort((a, b) => b.at - a.at); while (items.length > maxItems) byId.delete(items.pop().id); }
+     items.unshift(it); items.sort((a, b) => b.at - a.at);
+     /* r289 when the list is full the kind with the MOST items gives up its oldest one, so a flood of prediction trades cannot push every perp / stock / token trade out */
+     while (items.length > maxItems) { const n = {}; for (const x of items) n[x.kind] = (n[x.kind] || 0) + 1; const big = Object.keys(n).sort((a, b) => n[b] - n[a])[0]; let i = items.length - 1; while (i > 0 && items[i].kind !== big) i--; byId.delete(items.splice(i, 1)[0].id); } }
 
   /* ---------- Hyperliquid ---------- */
   function connect() {
