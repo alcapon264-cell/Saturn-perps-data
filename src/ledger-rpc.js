@@ -35,6 +35,7 @@ export function createSolRpc({ fetchImpl, url, timeoutMs = 15000, attempts = 4, 
     st.failed++; st.recent.push({ method, error: safe(last && last.message), t: now() }); if (st.recent.length > 20) st.recent.shift(); throw last;
   }
   return { signatures: (w, { before, limit = 100 } = {}) => call('getSignaturesForAddress', [w, { limit, commitment: 'finalized', ...(before ? { before } : {}) }]),
+    balance: w => call('getBalance', [w, { commitment: 'confirmed' }]),
     tx: sig => call('getTransaction', [sig, { encoding: 'json', commitment: 'finalized', maxSupportedTransactionVersion: 0 }]),
     stats: () => ({ ...st, byMethod: JSON.parse(JSON.stringify(st.byMethod)), avgLatencyMs: st.requests ? Math.round(st.latencySum / st.requests) : 0, secs: Math.max(1, (now() - st.since) / 1000), rps: +(st.requests / Math.max(1, (now() - st.since) / 1000)).toFixed(2) }) };
 }
