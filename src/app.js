@@ -207,7 +207,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   /* r231 Pulse trader profile (0x traders): public Hyperliquid / Polymarket data for one address, cached 30 s. PULSE_TRADER=0 turns it off. */
   const pulseTrader = process.env.PULSE_TRADER !== '0' ? createPulseTrader({ fetchImpl: pmFetchImpl || viewFetchImpl, now }) : null;
   /* r225 trading ledger: reads stored events; the historical sync only runs when LEDGER_RPC_URL (server-side, https) is set. Off by default. */
-  const ledgerStore = (ledgerDb || db) ? createPgStore(ledgerDb || db) : null, ledgerQueue = new Set(); let ledgerSync = null, ledgerTimer = null;
+  const ledgerStore = (ledgerDb || db) ? createPgStore(ledgerDb || db) : null, ledgerQueue = new Set(); let ledgerSync = null, ledgerTimer = null, ledgerActive = 0;
   const ledgerRpcUrl = (cfg.ledgerRpcUrl || process.env.LEDGER_RPC_URL || '').trim();
   let ledgerRpc = null;
   if (ledgerStore && ledgerRpcUrl) { try { ledgerRpc = createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }); ledgerSync = createLedgerSync({ store: ledgerStore, rpc: ledgerRpc, log }); } catch (e) { log('ledger disabled:', e.message); } }
@@ -337,7 +337,9 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     await new Promise(r => server.listen(port, host, r));
     if (tokLive) tokLive.start();
     if (pulseAct) pulseAct.start();
-    if (ledgerSync && !ledgerTimer) { ledgerTimer = setIntervalImpl(() => { const w = ledgerQueue.values().next().value; if (w) { ledgerQueue.delete(w); ledgerSync.run(w).catch(() => {}); } }, 20000); if (ledgerTimer && ledgerTimer.unref) ledgerTimer.unref(); }
+    if (ledgerSync && !ledgerTimer) { ledgerTimer = setIntervalImpl(() => { /* r282 up to 2 wallets at once, a tick every 6 s (was one wallet per 20 s); a wallet that stopped at its per-run limit goes back in the queue until its history is fully indexed */
+      if (ledgerActive >= 2) return; const w = ledgerQueue.values().next().value; if (!w) return; ledgerQueue.delete(w); ledgerActive++;
+      ledgerSync.run(w).then(r => { if (r && r.status === 'partial' && ledgerQueue.size < 200) ledgerQueue.add(w); }).catch(() => {}).finally(() => { ledgerActive--; }); }, 6000); if (ledgerTimer && ledgerTimer.unref) ledgerTimer.unref(); }
     log('listening on ' + server.address().port);
     await initWithRetry();
     every(() => ready && becomeLeader(), 15000);
