@@ -191,7 +191,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   const pmWallet = createPmWalletVerifier({ fetchImpl: viewFetchImpl, rpcUrl: cfg.polygonRpcUrl });
   const tokLiveRef = { v: null };
   const stocks = stocksRef.v = createStocks({ fetchImpl: iconFetchImpl, now, keyHeader: cfg.jupiterKeyHeader, key: cfg.jupiterKey, log, setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl });
-  const tokMeta = createTokMeta({ fetchImpl: viewFetchImpl, now, tok: () => tokLiveRef.v });
+  const tokMeta = createTokMeta({ fetchImpl: viewFetchImpl, now, tok: () => tokLiveRef.v, rpcUrl: (cfg.ledgerRpcUrl || process.env.LEDGER_RPC_URL || '').trim(), onMiss: (m, why, partial) => log('tok_meta_miss', m, partial ? 'partial' : 'none', why.join(',')) });
   /* r230 Pulse publishing queue: durable (migration 008), at most 3 posts per cycle (PULSE_PUBLISH_MS, default 3 min; PULSE_PUBLISH_HIGH_MS, default 5 min, used while the backlog is >= PULSE_HIGH_BACKLOG). PULSE_QUEUE=0 = old immediate publishing. */
   const numEnv = (k, d) => { const n = Number(process.env[k]); return Number.isFinite(n) && n > 0 ? n : d; };
   const pulseQueue = process.env.PULSE_QUEUE !== '0' ? createPulseQueue({ store: db ? createPgPulseStore(db) : createMemoryPulseStore(), now, setTimeoutImpl, clearTimeoutImpl, log, metrics,
@@ -251,6 +251,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
       catch { return [503, { ok: false, error: 'ledger_unavailable' }]; } } : null,
     stocksApi: async () => { const r = await stocks.get(); return [r.ok ? 200 : 503, r]; },
     tokApi: async (path, q) => {
+      if (path === '/v1/tok/meta') { const ms = String(q.get('m') || '').split(',').filter(Boolean).slice(0, 50); if (!ms.length) return [400, { ok: false, error: 'no_mints' }]; return [200, { ok: true, ...(await tokMeta.resolve(ms)) }]; }   /* profile data does not depend on the live stream */
       const tl = tokLiveRef.v; if (!tl) return [503, { ok: false, error: 'unavailable' }];
       if (path === '/v1/tok/trader') { const w = String(q.get('w') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
         return [200, { ok: true, recording: tl.recording(), since: Math.floor(tl.recSince() / 1000), trades: tl.walletTrades(w) }]; }

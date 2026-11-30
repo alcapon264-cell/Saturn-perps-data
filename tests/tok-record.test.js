@@ -55,8 +55,8 @@ test('tok-meta: picture from the metadata uri, Pump.fun fallback, unsafe hosts r
   const live = { meta: ms => { const o = {}; ms.forEach(m => { if (m === M1) o[m] = { name: 'Snow Coin', symbol: 'SNOW', uri: 'https://ipfs.io/ipfs/abc' }; if (m === id('Evil')) o[m] = { name: 'E', symbol: 'E', uri: 'https://127.0.0.1/x' }; }); return o; } };
   const TM = createTokMeta({ fetchImpl, tok: () => live });
   const r = await TM.resolve([M1, M2, id('Evil'), 'bad']);
-  assert.deepEqual(r.meta[M1], { name: 'Snow Coin', symbol: 'SNOW', image: 'https://ipfs.io/ipfs/img1' });
-  assert.deepEqual(r.meta[M2], { name: 'Fire', symbol: 'FIRE', image: 'https://ipfs.io/ipfs/img2' });
+  assert.deepEqual(r.meta[M1], { name: 'Snow Coin', symbol: 'SNOW', image: 'https://ipfs.io/ipfs/img1', description: null });
+  assert.deepEqual(r.meta[M2], { name: 'Fire', symbol: 'FIRE', image: 'https://ipfs.io/ipfs/img2', description: null });
   assert.equal(r.meta[id('Evil')].image, null);
   assert.ok(!calls.some(u => u.includes('127.0.0.1')), 'never fetches a private address');
   const n = calls.length; await TM.resolve([M1, M2]); assert.equal(calls.length, n, 'cached');

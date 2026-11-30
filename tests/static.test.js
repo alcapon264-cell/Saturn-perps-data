@@ -26,7 +26,9 @@ test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the
   /* r166: token pictures are read-only GETs: https only, public host names only (no IPs/localhost), 4 s timeout, 64 KB cap, one fixed Pump.fun coin path */
   { const tm = prod['src/tok-meta.js'], tmc = tm.replace(/\/\*[\s\S]*?\*\//g, ''); assert.match(tm, /const PUMP_COIN = 'https:\/\/frontend-api-v3\.pump\.fun\/coins\/';/);
     assert.deepEqual([...tmc.matchAll(/fetchImpl\(([^,]+),/g)].map(m => m[1].trim()), ['u.href']); assert.match(tmc, /u\.protocol !== 'https:' \|\| !okHost\(u\.hostname\)/); assert.match(tmc, /65536/);
-    assert.ok(!/'POST'|method:|privateKey|\bsign\w*\(/i.test(tmc)); }
+    /* the on-chain provider adds ONE read-only JSON-RPC POST (getMultipleAccounts); no other RPC method, no keys, no signing, no transaction sending */
+    assert.deepEqual([...tmc.matchAll(/method: '([A-Za-z]+)'/g)].map(m => m[1]).filter(x => x !== 'GET' && x !== 'POST'), ['getMultipleAccounts']);
+    assert.ok(!/send(Raw)?Transaction|simulateTransaction|requestAirdrop|privateKey|secretKey|\bsign\w*\(/i.test(tmc)); }
   /* r135: the Pyth client is GET-only to one fixed read-only path */
   const py = prod['src/pyth.js']; assert.match(py, /export const PYTH_BASE = 'https:\/\/benchmarks\.pyth\.network\/v1\/shims\/tradingview\/history';/); assert.deepEqual([...py.matchAll(/fetchImpl\(([^,]+),/g)].map(m => m[1].trim()), ['url']); assert.match(py, /method: 'GET'/); assert.ok(!/'POST'|signL1|signDigest|privateKey/i.test(py.replace(/\/\*[\s\S]*?\*\//g, '')));
   /* r137: Prediction data is read-only: GET to Polymarket's three public API hosts only, no keys, no signing, no order routes */
