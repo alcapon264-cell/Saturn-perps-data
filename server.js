@@ -11,7 +11,7 @@ if (errs.length) { console.error('[saturn-perps-data] configuration errors: ' + 
 
 const [{ default: pg }, { WebSocketServer, WebSocket: WebSocketClient }] = await Promise.all([import('pg'), import('ws')]);
 const ssl = process.env.PGSSL === 'require';
-const db = createPgDb({ Pool: pg.Pool, Client: pg.Client, connectionString: cfg.databaseUrl, ssl });
+const db = createPgDb({ Pool: pg.Pool, Client: pg.Client, connectionString: cfg.databaseUrl, ssl, max: 12, connectTimeoutMs: 15000 });
 const readerDb = cfg.readerDatabaseUrl ? createPgDb({ Pool: pg.Pool, Client: pg.Client, connectionString: cfg.readerDatabaseUrl, ssl }) : null;
 /* r280 the ledger gets its own small pool so candle/pulse writes cannot starve it (and it cannot starve them) */
 const ledgerDb = createPgDb({ Pool: pg.Pool, Client: pg.Client, connectionString: cfg.databaseUrl, ssl, max: 2, connectTimeoutMs: 15000 });
