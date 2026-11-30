@@ -5,6 +5,7 @@ import { pmRows, pmRow } from './pm-v2.js';
  * Every number comes from the exchange's own response for THAT address. A figure the data cannot give is null (the app says so); nothing is estimated or sample data. */
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const num = v => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const iconUrl = v => typeof v === 'string' && /^https:\/\/[^\s<>"']{4,280}$/.test(v) ? v : null;
 const clean = (v, n) => typeof v === 'string' ? v.replace(/[\u0000-\u001f<>]/g, '').slice(0, n) : '';
 const DAY = 86400000;
 
@@ -40,8 +41,8 @@ export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now
   async function pm(addr) {
     const [val, open, closed] = await Promise.all([pmGet('/value?user=' + addr).catch(() => null), pmGet('/positions?user=' + addr + '&limit=50').catch(() => null), pmGet('/positions?user=' + addr + '&status=CLOSED&limit=50').catch(() => null)]);
     if (open === null && val === null) throw new Error('pm unavailable');
-    const op = pmRows(open).map(pmRow).filter(x => num(x.size) > 0).map(x => ({ title: clean(x.title, 120), outcome: clean(x.outcome, 24), asset: x.asset == null ? null : (String(x.asset).replace(/[^0-9]/g, '').slice(0, 100) || null), size: num(x.size), avg: num(x.avgPrice), cur: num(x.curPrice), value: num(x.currentValue), cost: num(x.initialValue), pnl: num(x.cashPnl), pct: num(x.percentPnl) }));
-    const cl = pmRows(closed).map(pmRow).map(x => ({ title: clean(x.title, 120), outcome: clean(x.outcome, 24), avg: num(x.avgPrice), pnl: num(x.realizedPnl), at: num(x.timestamp) })).filter(x => x.pnl !== null);
+    const op = pmRows(open).map(pmRow).filter(x => num(x.size) > 0).map(x => ({ title: clean(x.title, 120), icon: iconUrl(x.icon), outcome: clean(x.outcome, 24), asset: x.asset == null ? null : (String(x.asset).replace(/[^0-9]/g, '').slice(0, 100) || null), size: num(x.size), avg: num(x.avgPrice), cur: num(x.curPrice), value: num(x.currentValue), cost: num(x.initialValue), pnl: num(x.cashPnl), pct: num(x.percentPnl) }));
+    const cl = pmRows(closed).map(pmRow).map(x => ({ title: clean(x.title, 120), icon: iconUrl(x.icon), outcome: clean(x.outcome, 24), avg: num(x.avgPrice), pnl: num(x.realizedPnl), at: num(x.timestamp) })).filter(x => x.pnl !== null);
     const vr = pmRows(val); let v = vr.length ? num(vr[0] && vr[0].value) : num(val && val.value), balanceFrom = 'value';
     /* r291 the exchange's own /value answer is missing: use the value of the open positions it returned (labelled as such), never a guess */
     if (v === null && op.length && op.every(p => p.value !== null)) { v = op.reduce((a, p) => a + p.value, 0); balanceFrom = 'positions'; }
