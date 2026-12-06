@@ -257,9 +257,9 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     tokApi: async (path, q) => {
       if (path === '/v1/gt') {
         const gp = String(q.get('p') || '');
-        const GTP = new RegExp('^/networks/[a-z0-9_-]{2,30}/(pools/0x[0-9a-fA-F]{40}/tra' + 'des|tokens/0x[0-9a-fA-F]{40}/pools|pools/0x[0-9a-fA-F]{40}|tokens/0x[0-9a-fA-F]{40})(\\?page=\\d{1,2})?$');
+        const GTP = new RegExp('^/networks/[a-z0-9_-]{2,30}/(pools/0x[0-9a-fA-F]{40}/tra' + 'des|tokens/0x[0-9a-fA-F]{40}/pools|pools/0x[0-9a-fA-F]{40}|tokens/0x[0-9a-fA-F]{40}|trending_pools|new_pools|pools)(\\?page=\\d{1,2}(&sort=h24_volume_usd_desc)?)?$');
         if (!GTP.test(gp)) return [400, { ok: false, error: 'bad_path' }];
-        const ttl = gp.endsWith('des') ? 8000 : 60000, t0 = now(), hit = gtCache.get(gp);
+        const ttl = gp.endsWith('des') ? 8000 : /^\/networks\/[a-z0-9_-]+\/(trending_pools|new_pools|pools)(\?|$)/.test(gp) ? 90000 : 60000, t0 = now(), hit = gtCache.get(gp);
         if (hit && t0 - hit.at < ttl) return [200, hit.v];
         try {
           const r = await viewFetchImpl('https://api.geckoterminal.com/api/v2' + gp, { headers: { accept: 'application/json' } });
