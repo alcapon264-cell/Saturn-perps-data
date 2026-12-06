@@ -95,12 +95,12 @@ test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the
 
 test('HTTP surface: data routes are GET/OPTIONS only; only the gateway reads bodies (behind the execution switch); no eval/child_process/dynamic require', () => {
   const h = prod['src/http.js']; assert.ok(!/req\.on\(['"]data/.test(h) && !/JSON\.parse\(.*body/i.test(h), 'http.js never reads request bodies');
-  for (const [f, t] of Object.entries(prod)) if (f !== 'src/gateway.js' && f !== 'src/hl-exec.js' && f !== 'src/pm-trade.js') assert.ok(!/req\.on\(['"]data/.test(t), f + ' reads a request body; only the gateways may');
+  for (const [f, t] of Object.entries(prod)) if (f !== 'src/gateway.js' && f !== 'src/hl-exec.js' && f !== 'src/pm-trade.js' && f !== 'src/champions.js') assert.ok(!/req\.on\(['"]data/.test(t), f + ' reads a request body; only the gateways may');
   { const hx = prod['src/hl-exec.js']; const ex = hx.slice(hx.indexOf('async function exchange(')); assert.ok(ex.indexOf('if (!C.enabled)') > 0 && ex.indexOf('if (!C.enabled)') < ex.indexOf('await readBody(req)'), 'r128 relay: the execution switch is checked before any body is read'); assert.match(hx, /C\.maxBody/); }
   assert.match(prod['src/pm-trade.js'], /maxBody = 16 \* 1024/, 'r143: builder-signing bodies are size-capped');
   const g = prod['src/gateway.js']; assert.match(g, /if \(!G\.executionEnabled\)/, 'transaction routes are behind the execution switch'); assert.match(g, /G\.maxBody/);
   for (const [f, t] of Object.entries(prod)) { if (/live-check/.test(f)) continue; assert.ok(!/\beval\s*\(|new Function|child_process|require\(\s*[^'"]|import\(\s*[^'"]/.test(t) || f === 'server.js', f); }
-  assert.deepEqual([...new Set([...h.matchAll(/path === '([^']+)'/g)].map(m => m[1]))].sort(), ['/', '/healthz', '/internal/status', '/v1/gt', '/v1/ledger/wallet', '/v1/perps/candles', '/v1/perps/markets', '/v1/pm/px', '/v1/pm/wallet/status', '/v1/pulse/activity', '/v1/pulse/trader', '/v1/sol/balance', '/v1/stocks', '/v1/tok/candles', '/v1/tok/feed', '/v1/tok/meta', '/v1/tok/pnl', '/v1/tok/trader']);   /* r144.3 live coin prices (GET, no body) */   /* r141 read-only Polygon verifier (GET only, checked below) */
+  assert.deepEqual([...new Set([...h.matchAll(/path === '([^']+)'/g)].map(m => m[1]))].sort(), ['/', '/healthz', '/internal/status', '/v1/champions', '/v1/champions/checkin', '/v1/gt', '/v1/ledger/wallet', '/v1/perps/candles', '/v1/perps/markets', '/v1/pm/px', '/v1/pm/wallet/status', '/v1/pulse/activity', '/v1/pulse/trader', '/v1/sol/balance', '/v1/stocks', '/v1/tok/candles', '/v1/tok/feed', '/v1/tok/meta', '/v1/tok/pnl', '/v1/tok/trader']);   /* r144.3 live coin prices (GET, no body) */   /* r141 read-only Polygon verifier (GET only, checked below) */
 });
 
 test('secrets: no keys, tokens, URLs with credentials or private hosts hard-coded; .env is ignored', () => {

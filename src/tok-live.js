@@ -327,6 +327,6 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
       st = setIntervalImpl(() => { if (clients.size || ref.size) log('tok-live: ' + JSON.stringify(stats())); }, statsMs); if (st && st.unref) st.unref();
       log('tok-live: started ' + U.map(u => u.kind).join('+')); },
     stop() { running = false; if (hb) clearIntervalImpl(hb); if (st) clearIntervalImpl(st); if (flushT) clearTimeoutImpl(flushT); flushT = null; U.forEach(closeUp); for (const ws of clients.keys()) { try { ws.close(); } catch {} } clients.clear(); ref.clear(); },
-    attach, broadcastPosts, stats, walletTrades, meta, candles, feed, onNew: f => { newHooks.add(f); return () => newHooks.delete(f); }, pushMeta, recSince: () => recSince, recording: () => record, _U: U, _flush: flush, _beat: beat
+    attach, broadcastPosts, solUsd: solUsdNow, stats, walletTrades, meta, candles, feed, onNew: f => { newHooks.add(f); return () => newHooks.delete(f); }, pushMeta, recSince: () => recSince, recording: () => record, _U: U, _flush: flush, _beat: beat
   });
 }

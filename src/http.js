@@ -7,7 +7,7 @@ import { clientIp } from './limits.js';
 
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
-export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null, solBalanceApi = null, pulseApi = null, pulseTraderApi = null, ledgerApi = null }) {
+export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null, solBalanceApi = null, pulseApi = null, pulseTraderApi = null, ledgerApi = null, championsApi = null }) {
   const cache = new Map(); /* key -> {at, v} ; plus in-flight de-duplication */
   const inflight = new Map();
   async function cached(key, ttlMs, fn) {
@@ -34,7 +34,7 @@ export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth
       const isGw = !!gateway && path.startsWith('/v1/perps/jup/');
       const isHl = !!hlGateway && path.startsWith('/v1/perps/hl/');   /* r128 Hyperliquid relay: src/hl-exec.js */
       const isPmx = !!pmTrade && path.startsWith('/v1/pm/x/');   /* r143 Prediction trading support: src/pm-trade.js (builder signing for wallet setup only; no orders) */
-      if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'access-control-allow-methods': isGw || isHl || isPmx ? 'GET, POST, OPTIONS' : 'GET, OPTIONS', 'access-control-allow-headers': 'Content-Type', 'access-control-max-age': '600' }); return res.end(); }
+      if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'access-control-allow-methods': isGw || isHl || isPmx || path === '/v1/champions/checkin' ? 'GET, POST, OPTIONS' : 'GET, OPTIONS', 'access-control-allow-headers': 'Content-Type', 'access-control-max-age': '600' }); return res.end(); }
       const ip = clientIp(req, cfg.http.trustedProxyHops);
       if (isGw) {
         if (isShuttingDown()) return err(res, 503, 'shutting_down', cors);
@@ -49,6 +49,11 @@ export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth
       if (isPmx) {
         if (isShuttingDown()) return err(res, 503, 'shutting_down', cors);
         const [code, body] = await pmTrade.handle(req, path, q, ip);
+        return send(res, code, body, { ...cors, 'cache-control': 'no-store' });
+      }
+      if (championsApi && path === '/v1/champions/checkin' && req.method === 'POST') {
+        if (limiter(ip + '|champ-ci', 20)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '60' });
+        const [code, body] = await championsApi.postReq(req);
         return send(res, code, body, { ...cors, 'cache-control': 'no-store' });
       }
       if (req.method !== 'GET') return err(res, 405, 'method_not_allowed', cors);
@@ -92,6 +97,11 @@ export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth
       if (solBalanceApi && path === '/v1/sol/balance') {
         if (limiter(ip + '|solbal', 60)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' });
         const [code, body] = await solBalanceApi(q);
+        return send(res, code, body, { ...cors, 'cache-control': 'no-store' });
+      }
+      if (championsApi && path === '/v1/champions') {
+        if (limiter(ip + '|champions', 60)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' });
+        const [code, body] = await championsApi.get(q);
         return send(res, code, body, { ...cors, 'cache-control': 'no-store' });
       }
       if (ledgerApi && path === '/v1/ledger/wallet') {

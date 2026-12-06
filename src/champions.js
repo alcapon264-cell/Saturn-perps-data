@@ -1,0 +1,82 @@
+/* r310 Champions leaderboards. Real data only; nothing is invented.
+ *  - traders : realized profit per wallet from the stored trading ledger (src/ledger.js, FIFO). Only sales whose purchase cost is recorded count as profit.
+ *  - streaks : consecutive UTC days with a wallet-signed check-in (champ_checkins). A streak counts from the first signed check-in.
+ *  - creators: not served yet (501) until launches can be verified server-side.
+ * Windows are rolling (24h / 7d / 30d / all); results are cached for 60 s. */
+import { buildPositions } from './ledger.js';
+import { verifyEd25519, b58decode } from './solana.js';
+
+const ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const DAY = 86400000, WIN = { '24h': DAY, '7d': 7 * DAY, '30d': 30 * DAY, all: 0 };
+export const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
+export const checkinMessage = (wallet, day) => `Saturn check-in\nwallet: ${wallet}\nday: ${day}`;
+export function streakOf(days, today) {                 /* days: Set of 'YYYY-MM-DD'; the streak is alive if it reaches today or yesterday */
+  const shift = (d, n) => dayOf(Date.parse(d + 'T00:00:00Z') + n * DAY);
+  let d = days.has(today) ? today : days.has(shift(today, -1)) ? shift(today, -1) : null; if (!d) return 0;
+  let n = 0; while (days.has(d)) { n++; d = shift(d, -1); } return n;
+}
+export function rankTraders(positionsByWallet, sinceSec, solUsd) {
+  const rows = [];
+  for (const [wallet, pos] of positionsByWallet) {
+    let sol = 0, wins = 0, n = 0;
+    for (const p of pos) { if (p.status !== 'closed' || !p.closedAt || p.closedAt < sinceSec || !(p.realizedCostBasis > 0)) continue; sol += p.realized; n++; if (p.realized > 0) wins++; }
+    if (n) rows.push({ wallet, value: +(sol * solUsd).toFixed(2), winRate: Math.round(wins / n * 100), trades: n });
+  }
+  rows.sort((a, b) => b.value - a.value || b.trades - a.trades);
+  rows.forEach((r, i) => { r.rank = i + 1; });
+  return rows;
+}
+
+export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log = () => {} }) {
+  const cache = new Map();
+  async function cached(key, fn) { const c = cache.get(key); if (c && now() - c.at < 60000) return c.v; const v = await fn(); cache.set(key, { at: now(), v }); if (cache.size > 40) cache.delete(cache.keys().next().value); return v; }
+  async function traders(period) {
+    const px = solUsd(); if (!(px > 0)) return { error: 'price_unavailable' };
+    const w = await db.query("SELECT DISTINCT wallet FROM ledger_events WHERE chain = 'sol' LIMIT 500");
+    const byW = new Map();
+    for (const r of w.rows) { try { const evs = await ledgerStore.events(r.wallet); byW.set(r.wallet, buildPositions(evs, { own: [r.wallet] })); } catch (e) { log('champions: ledger read failed', String(e && e.message || e).slice(0, 80)); } }
+    const since = WIN[period] ? Math.floor((now() - WIN[period]) / 1000) : 0;
+    return { rows: rankTraders(byW, since, px) };
+  }
+  async function streaks() {
+    const r = await db.query('SELECT wallet, day FROM champ_checkins WHERE day >= $1', [dayOf(now() - 400 * DAY)]);
+    const m = new Map(); for (const x of r.rows) { if (!m.has(x.wallet)) m.set(x.wallet, new Set()); m.get(x.wallet).add(x.day); }
+    const today = dayOf(now()), rows = [];
+    for (const [wallet, days] of m) { const v = streakOf(days, today); if (v > 0) rows.push({ wallet, value: v }); }
+    rows.sort((a, b) => b.value - a.value || (a.wallet < b.wallet ? -1 : 1)); rows.forEach((x, i) => { x.rank = i + 1; });
+    return { rows };
+  }
+  async function api(q) {
+    const kind = String(q.get('kind') || 'traders'), period = String(q.get('period') || 'all'), w = String(q.get('w') || '');
+    const limit = Math.max(1, Math.min(100, parseInt(q.get('limit') || '50', 10) || 50));
+    if (kind === 'creators') return [501, { ok: false, error: 'not_available' }];
+    if (kind !== 'traders' && kind !== 'streaks') return [400, { ok: false, error: 'bad_kind' }];
+    if (kind === 'traders' && !(period in WIN)) return [400, { ok: false, error: 'bad_period' }];
+    let r; try { r = await cached(kind + '|' + (kind === 'traders' ? period : '-'), () => (kind === 'traders' ? traders(period) : streaks())); } catch (e) { log('champions failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
+    if (r.error) return [503, { ok: false, error: r.error }];
+    const mine = ADDR.test(w) ? r.rows.find(x => x.wallet === w) : null;
+    return [200, { ok: true, kind, period: kind === 'traders' ? period : null, rows: r.rows.slice(0, limit), me: mine ? { rank: mine.rank, value: mine.value } : null, total: r.rows.length, at: now() }];
+  }
+  /* POST body {wallet, day, sig(base58, or base64 when enc='b64')}: sig = ed25519 over checkinMessage(wallet, day) by that wallet. day must be today or yesterday (UTC). */
+  async function checkin(b) {
+    const wallet = b && b.wallet, day = b && b.day, t = now();
+    if (!ADDR.test(String(wallet || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(day || '')) || typeof (b && b.sig) !== 'string') return [400, { ok: false, error: 'bad_request' }];
+    if (day !== dayOf(t) && day !== dayOf(t - DAY)) return [400, { ok: false, error: 'bad_day' }];
+    let sig; try { sig = b.enc === 'b64' ? Uint8Array.from(Buffer.from(b.sig, 'base64')) : b58decode(b.sig); } catch { return [400, { ok: false, error: 'bad_sig' }]; }
+    if (!verifyEd25519(wallet, checkinMessage(wallet, day), sig)) return [401, { ok: false, error: 'bad_signature' }];
+    await db.query('INSERT INTO champ_checkins(wallet, day, ts) VALUES ($1, $2, $3) ON CONFLICT (wallet, day) DO NOTHING', [wallet, day, t]);
+    cache.delete('streaks|-');
+    return [200, { ok: true, day }];
+  }
+  /* r310 reads the (tiny, size-capped) check-in body itself, so src/http.js never touches request bodies */
+  function readBody(req, max = 2048) {
+    return new Promise((ok, no) => { let n = 0; const chunks = [], t = setTimeout(() => { no(new Error('timeout')); req.destroy(); }, 5000);
+      req.on('data', c => { n += c.length; if (n > max) { clearTimeout(t); no(Object.assign(new Error('body_too_large'), { code: 413 })); req.destroy(); } else chunks.push(c); });
+      req.on('end', () => { clearTimeout(t); ok(Buffer.concat(chunks).toString('utf8')); }); req.on('error', e => { clearTimeout(t); no(e); }); });
+  }
+  async function handlePost(req) {
+    let b; try { b = JSON.parse(await readBody(req)); } catch (e) { return [e.code || 400, { ok: false, error: e.code ? e.message : 'bad_json' }]; }
+    try { return await checkin(b); } catch (e) { log('champions checkin failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
+  }
+  return { api, checkin, handlePost };
+}

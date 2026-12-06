@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { createChampions, streakOf, rankTraders, checkinMessage, dayOf } from '../src/champions.js';
+import { b58encode } from '../src/solana.js';
+
+const NOW = Date.parse('2026-12-07T10:00:00Z');
+function keypair() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const raw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
+  return { wallet: b58encode(new Uint8Array(raw)), raw: m => crypto.sign(null, Buffer.from(m), privateKey), sign: m => b58encode(new Uint8Array(crypto.sign(null, Buffer.from(m), privateKey))) };
+}
+function memDb() {
+  const rows = [];
+  return { rows, async query(sql, p = []) {
+    if (/INSERT INTO champ_checkins/.test(sql)) { if (!rows.some(r => r.wallet === p[0] && r.day === p[1])) rows.push({ wallet: p[0], day: p[1], ts: p[2] }); return { rows: [] }; }
+    if (/FROM champ_checkins/.test(sql)) return { rows: rows.filter(r => r.day >= p[0]).map(r => ({ wallet: r.wallet, day: r.day })) };
+    if (/DISTINCT wallet FROM ledger_events/.test(sql)) return { rows: [] };
+    throw new Error('unexpected sql ' + sql);
+  } };
+}
+const mk = (db, solUsd = () => 150) => createChampions({ db, ledgerStore: { async events() { return []; } }, solUsd, now: () => NOW });
+
+test('streakOf counts consecutive UTC days and dies after a gap', () => {
+  const d = (n) => dayOf(NOW - n * 86400000), t = dayOf(NOW);
+  assert.equal(streakOf(new Set([d(0), d(1), d(2)]), t), 3);
+  assert.equal(streakOf(new Set([d(1), d(2)]), t), 2);          /* not yet checked in today: still alive */
+  assert.equal(streakOf(new Set([d(2), d(3)]), t), 0);          /* missed yesterday: broken */
+  assert.equal(streakOf(new Set([d(0), d(2)]), t), 1);
+});
+
+test('rankTraders: only closed positions with a recorded cost, inside the window, in USD', () => {
+  const pos = (id, realized, closedAt, over = {}) => ({ id, status: 'closed', closedAt, realized, realizedCostBasis: 1, ...over });
+  const m = new Map([
+    ['A', [pos('1', 2, 1000), pos('2', -0.5, 1000)]],
+    ['B', [pos('3', 3, 1000), pos('4', 9, 10, {}), pos('5', 5, 1000, { realizedCostBasis: 0 }), pos('6', 7, 1000, { status: 'open' })]],
+  ]);
+  const r = rankTraders(m, 500, 100);
+  assert.deepEqual(r.map(x => [x.wallet, x.rank, x.value, x.winRate]), [['B', 1, 300, 100], ['A', 2, 150, 50]]);
+});
+
+test('check-in: valid signature stores one row per day; wrong signer, wrong day and bad input are refused', async () => {
+  const db = memDb(), c = mk(db), k = keypair(), today = dayOf(NOW);
+  assert.equal((await c.checkin({ wallet: k.wallet, day: today, sig: k.sign(checkinMessage(k.wallet, today)) }))[0], 200);
+  assert.equal((await c.checkin({ wallet: k.wallet, day: today, sig: k.sign(checkinMessage(k.wallet, today)) }))[0], 200);
+  assert.equal(db.rows.length, 1);
+  const o = keypair();
+  assert.equal((await c.checkin({ wallet: k.wallet, day: dayOf(NOW - 86400000), sig: o.sign(checkinMessage(k.wallet, dayOf(NOW - 86400000))) }))[0], 401);
+  assert.equal((await c.checkin({ wallet: k.wallet, day: dayOf(NOW - 3 * 86400000), sig: k.sign('x') }))[0], 400);
+  assert.equal((await c.checkin({ wallet: 'nope', day: today, sig: 'x' }))[0], 400);
+  assert.equal(db.rows.length, 1);
+});
+
+test('streaks leaderboard ranks wallets and returns my rank', async () => {
+  const db = memDb(), c = mk(db), a = keypair(), b = keypair();
+  const put = async (k, n) => { for (let i = 0; i < n; i++) { const day = dayOf(NOW - i * 86400000); db.rows.push({ wallet: k.wallet, day, ts: NOW }); } };
+  await put(a, 5); await put(b, 2);
+  const [code, body] = await c.api(new URLSearchParams({ kind: 'streaks', w: b.wallet }));
+  assert.equal(code, 200); assert.deepEqual(body.rows.map(r => [r.wallet, r.value, r.rank]), [[a.wallet, 5, 1], [b.wallet, 2, 2]]);
+  assert.deepEqual(body.me, { rank: 2, value: 2 });
+});
+
+test('api: creators not available yet; bad kind/period rejected; traders without a SOL price is a 503', async () => {
+  const c = mk(memDb(), () => null);
+  assert.equal((await c.api(new URLSearchParams({ kind: 'creators' })))[0], 501);
+  assert.equal((await c.api(new URLSearchParams({ kind: 'x' })))[0], 400);
+  assert.equal((await c.api(new URLSearchParams({ kind: 'traders', period: '9y' })))[0], 400);
+  assert.equal((await c.api(new URLSearchParams({ kind: 'traders', period: '30d' })))[0], 503);
+});
+
+test('check-in accepts a base64 signature when enc is b64', async () => {
+  const db = memDb(), c = mk(db), k = keypair(), today = dayOf(NOW);
+  const sig = k.raw(checkinMessage(k.wallet, today)).toString('base64');
+  assert.equal((await c.checkin({ wallet: k.wallet, day: today, sig, enc: 'b64' }))[0], 200);
+  assert.equal(db.rows.length, 1);
+  assert.equal((await c.checkin({ wallet: k.wallet, day: today, sig: sig.slice(2) + 'AA', enc: 'b64' }))[0], 401);
+});

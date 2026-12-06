@@ -12,6 +12,7 @@ import { createPulseTrader } from './pulse-trader.js';
 import { createPulseQueue, createPgPulseStore, createMemoryPulseStore, fromActivity } from './pulse-queue.js';
 import { buildPositions, counts as ledgerCounts } from './ledger.js';
 import { createLedgerSync, createPgStore } from './ledger-sync.js';
+import { createChampions } from './champions.js';
 import { createSolRpc } from './ledger-rpc.js';
 import { createTokPnl } from './tok-pnl.js';
 import { createMetrics } from './metrics.js';
@@ -242,6 +243,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
       try { const r = await ledgerRpc.balance(w), v = r && typeof r === 'object' ? r.value : r; if (!Number.isFinite(Number(v))) return [502, { ok: false, error: 'bad_response' }];
         c.set(w, { v: Number(v), t: now() }); if (c.size > 500) c.delete(c.keys().next().value); return [200, { ok: true, wallet: w, lamports: Number(v) }]; }
       catch (e) { return [502, { ok: false, error: 'provider_unavailable', detail: String(e && e.message || e).slice(0, 80) }]; } }; })() : null,
+    championsApi: (ledgerDb || db) && ledgerStore ? (() => { const ch = createChampions({ db: ledgerDb || db, ledgerStore, solUsd: () => { try { return tokLiveRef.v && tokLiveRef.v.solUsd ? tokLiveRef.v.solUsd() : null; } catch { return null; } }, now, log }); return { get: q => ch.api(q), postReq: req => ch.handlePost(req) }; })() : null,
     ledgerApi: ledgerStore ? async q => {
       const w = String(q.get('w') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
       try { const st = await ledgerStore.getState(w), evs = await ledgerStore.events(w), pos = buildPositions(evs, { own: [w] });
