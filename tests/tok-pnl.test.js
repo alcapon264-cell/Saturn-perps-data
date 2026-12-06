@@ -15,3 +15,9 @@ test('transfer without SOL move makes it not exact; bad wallet ignored', async (
   const r = await p.compute(M, [W, 'nope']); assert.equal(r.wallets.length, 1); assert.equal(r.wallets[0].xfer, 1); assert.equal(r.wallets[0].exact, false);
   assert.equal((await p.compute('bad', [W])).error, 'bad_mint');
 });
+test('request() answers at once with pending, then ready after the background work finishes', async () => {
+  const p = createTokPnl({ rpc: mk([tx(0, 1000, 5e9, 3e9 - 5000)]) });
+  const a = p.request(M, [W]); assert.deepEqual(a.wallets, []); assert.deepEqual(a.pending, [W]);
+  await new Promise(r => setTimeout(r, 30));
+  const b = p.request(M, [W]); assert.equal(b.wallets.length, 1); assert.deepEqual(b.pending, []); assert.equal(b.wallets[0].buys, 1);
+});

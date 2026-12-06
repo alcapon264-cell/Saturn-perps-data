@@ -254,7 +254,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     stocksApi: async () => { const r = await stocks.get(); return [r.ok ? 200 : 503, r]; },
     tokApi: async (path, q) => {
       if (path === '/v1/tok/meta') { const ms = String(q.get('m') || '').split(',').filter(Boolean).slice(0, 50); if (!ms.length) return [400, { ok: false, error: 'no_mints' }]; return [200, { ok: true, ...(await tokMeta.resolve(ms)) }]; }   /* profile data does not depend on the live stream */
-      if (path === '/v1/tok/pnl') { if (!tokPnl) return [503, { ok: false, error: 'pnl_unavailable' }]; const r = await tokPnl.compute(String(q.get('m') || ''), String(q.get('w') || '').split(',').filter(Boolean)); return r.error ? [400, { ok: false, error: r.error }] : [200, { ok: true, ...r }]; }
+      if (path === '/v1/tok/pnl') { if (!tokPnl) return [503, { ok: false, error: 'pnl_unavailable' }]; const r = tokPnl.request(String(q.get('m') || ''), String(q.get('w') || '').split(',').filter(Boolean)); return r.error ? [400, { ok: false, error: r.error }] : [200, { ok: true, ...r }]; }
       const tl = tokLiveRef.v; if (!tl) return [503, { ok: false, error: 'unavailable' }];
       if (path === '/v1/tok/trader') { const w = String(q.get('w') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
         return [200, { ok: true, recording: tl.recording(), since: Math.floor(tl.recSince() / 1000), trades: tl.walletTrades(w) }]; }

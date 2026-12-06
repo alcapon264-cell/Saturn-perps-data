@@ -5,7 +5,7 @@
  * more), and token moves with no matching SOL move (transfers, other-token swaps) are counted in `xfer` and make exact=false (partial=true means older history was not read, so the totals are approximate).
  * Results are cached per mint+wallet; nothing is guessed or filled in. */
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-export function createTokPnl({ rpc, now = Date.now, maxSigs = 30, ttlMs = 10 * 60 * 1000, conc = 8 } = {}) {
+export function createTokPnl({ rpc, now = Date.now, maxSigs = 30, ttlMs = 10 * 60 * 1000, conc = 8, workers = 6 } = {}) {
   const cache = new Map(), inflight = new Map();
   const big = x => { try { return BigInt(x); } catch { return 0n; } };
   async function oneWallet(mint, w) {
@@ -45,5 +45,28 @@ export function createTokPnl({ rpc, now = Date.now, maxSigs = 30, ttlMs = 10 * 6
     for (let i = 0; i < ws.length; i += conc) out.push(...await Promise.all(ws.slice(i, i + conc).map(w => get(mint, w))));
     return { mint, wallets: out };
   }
-  return { compute };
+  /* Non-blocking mode: the browser asks for many wallets at once, gets back what is already known right away plus a `pending` list, and asks
+   * again a moment later. The server works through the wallets in the background (newest request first, `workers` at a time). */
+  const q = []; let running = 0;
+  function pump() {
+    while (running < workers && q.length) {
+      const j = q.shift(); running++;
+      get(j.m, j.w).catch(() => null).finally(() => { running--; j.done = true; pump(); });
+    }
+  }
+  function request(mint, wallets) {
+    if (!B58.test(String(mint || ''))) return { error: 'bad_mint' };
+    const ws = [...new Set((wallets || []).filter(w => B58.test(w)))].slice(0, 60), ready = [], pending = [], fresh = [];
+    for (const w of ws) {
+      const c = cache.get(mint + '|' + w);
+      if (c && now() - c.t < ttlMs) { ready.push(c.v); continue; }
+      pending.push(w);
+      const at = q.findIndex(j => j.m === mint && j.w === w);
+      if (at >= 0) q.splice(at, 1);
+      if (!inflight.has(mint + '|' + w)) fresh.push({ m: mint, w });
+    }
+    q.unshift(...fresh); if (q.length > 600) q.length = 600; pump();
+    return { mint, wallets: ready, pending };
+  }
+  return { compute, request };
 }
