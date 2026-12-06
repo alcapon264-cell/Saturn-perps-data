@@ -177,7 +177,8 @@ export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = global
     if (q.checkAt == null || t - q.checkAt > V.crossCheckMaxAgeMs) return { ok: false, reason: 'not_cross_checked' };
     if (q.mismatch) return { ok: false, reason: 'sources_disagree' };
     const s = summary && summary.markets && summary.markets[m];
-    if (s && (s.unchangedRun || 0) >= Math.ceil(V.frozenMs / (cfg.intervalSec * 1000))) return { ok: false, reason: 'price_frozen' };
+    /* stocks: when the US market is closed (nights, weekends) the price legitimately does not move, so a flat price is not a broken feed */
+    if (s && T(m).category !== 'stock' && (s.unchangedRun || 0) >= Math.ceil(V.frozenMs / (cfg.intervalSec * 1000))) return { ok: false, reason: 'price_frozen' };
     return { ok: true, reason: null };
   }
   /* recording pauses while unlisted, while the id is wrong or unchecked, or while sources disagree, so a wrong feed never reaches the candles */
