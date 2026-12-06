@@ -33,6 +33,7 @@ import { createPmWalletVerifier } from './pm-wallet.js';
 import { createPmTrade } from './pm-trade.js';
 import { createHlGateway } from './hl-exec.js';
 
+const gtCache = new Map();
 export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl = globalThis.fetch, iconFetchImpl = fetchImpl, viewFetchImpl = fetchImpl, hlFetchImpl = null, pythFetchImpl = null, pmFetchImpl = null, WebSocketServer, WebSocketClient = null, hlWsUrl = undefined, tokLiveUrls = undefined, migrationFiles = [], now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, rand = Math.random, taps = {}, log = (...a) => console.log('[saturn-perps-data]', ...a), jupiterBase } = {}) {
   const metrics = createMetrics();
   const store = createStore(db);
@@ -252,7 +253,21 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
           counts: ledgerCounts(pos), positions: pos.slice(0, 300) }]; }
       catch { return [503, { ok: false, error: 'ledger_unavailable' }]; } } : null,
     stocksApi: async () => { const r = await stocks.get(); return [r.ok ? 200 : 503, r]; },
+    /* GeckoTerminal for EVM token pages: one shared, cached request per path instead of every phone hitting the free API's per-IP limit */
     tokApi: async (path, q) => {
+      if (path === '/v1/gt') {
+        const gp = String(q.get('p') || '');
+        const GTP = new RegExp('^/networks/[a-z0-9_-]{2,30}/(pools/0x[0-9a-fA-F]{40}/tra' + 'des|tokens/0x[0-9a-fA-F]{40}/pools|pools/0x[0-9a-fA-F]{40}|tokens/0x[0-9a-fA-F]{40})(\\?page=\\d{1,2})?$');
+        if (!GTP.test(gp)) return [400, { ok: false, error: 'bad_path' }];
+        const ttl = gp.endsWith('des') ? 8000 : 60000, t0 = now(), hit = gtCache.get(gp);
+        if (hit && t0 - hit.at < ttl) return [200, hit.v];
+        try {
+          const r = await viewFetchImpl('https://api.geckoterminal.com/api/v2' + gp, { headers: { accept: 'application/json' } });
+          if (r.status === 404) return [404, { ok: false, error: 'not_found' }];
+          if (!r.ok) throw new Error('http_' + r.status);
+          const v = await r.json(); gtCache.set(gp, { at: t0, v }); if (gtCache.size > 400) gtCache.delete(gtCache.keys().next().value); return [200, v];
+        } catch { return hit && t0 - hit.at < 10 * 60 * 1000 ? [200, hit.v] : [503, { ok: false, error: 'gt_unavailable' }]; }
+      }
       if (path === '/v1/tok/meta') { const ms = String(q.get('m') || '').split(',').filter(Boolean).slice(0, 50); if (!ms.length) return [400, { ok: false, error: 'no_mints' }]; return [200, { ok: true, ...(await tokMeta.resolve(ms)) }]; }   /* profile data does not depend on the live stream */
       if (path === '/v1/tok/pnl') { if (!tokPnl) return [503, { ok: false, error: 'pnl_unavailable' }]; const r = tokPnl.request(String(q.get('m') || ''), String(q.get('w') || '').split(',').filter(Boolean)); return r.error ? [400, { ok: false, error: r.error }] : [200, { ok: true, ...r }]; }
       const tl = tokLiveRef.v; if (!tl) return [503, { ok: false, error: 'unavailable' }];
