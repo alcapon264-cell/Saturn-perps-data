@@ -104,7 +104,7 @@ export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth
         const [code, body] = await stocksApi();
         return send(res, code, body, { ...cors, 'cache-control': code === 200 ? 'public, max-age=10' : 'no-store' });
       }
-      if (tokApi && (path === '/v1/tok/trader' || path === '/v1/tok/meta' || path === '/v1/tok/candles' || path === '/v1/tok/feed')) {
+      if (tokApi && (path === '/v1/tok/trader' || path === '/v1/tok/meta' || path === '/v1/tok/pnl' || path === '/v1/tok/candles' || path === '/v1/tok/feed')) {
         if (limiter(ip + '|tok-api', 120)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' });
         const [code, body] = await tokApi(path, q);
         return send(res, code, body, { ...cors, 'cache-control': code === 200 ? (path === '/v1/tok/candles' || path === '/v1/tok/feed' ? 'public, max-age=1' : 'public, max-age=5') : 'no-store' });
