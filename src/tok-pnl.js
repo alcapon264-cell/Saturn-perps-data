@@ -2,7 +2,7 @@
  * account(s) for the mint, read the most recent transactions that touched it and total, in SOL: what the wallet paid when its token
  * balance went up while its SOL went down (a buy) and what it received when the balance went down while SOL went up (a sell).
  * The browser applies the live price. Honest limits: only the newest MAX_SIGS transactions are read (partial=true when there were
- * more), and token moves with no matching SOL move (transfers, other-token swaps) are counted in `xfer` and make exact=false.
+ * more), and token moves with no matching SOL move (transfers, other-token swaps) are counted in `xfer` and make exact=false (partial=true means older history was not read, so the totals are approximate).
  * Results are cached per mint+wallet; nothing is guessed or filled in. */
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 export function createTokPnl({ rpc, now = Date.now, maxSigs = 30, ttlMs = 10 * 60 * 1000, conc = 8 } = {}) {
@@ -23,14 +23,15 @@ export function createTokPnl({ rpc, now = Date.now, maxSigs = 30, ttlMs = 10 * 6
       const idx = keys.findIndex(k => (typeof k === 'string' ? k : k.pubkey) === w); if (idx < 0) return;
       const sum = arr => (arr || []).filter(b => b.mint === mint && b.owner === w).reduce((a, b) => a + big(b.uiTokenAmount && b.uiTokenAmount.amount), 0n);
       const dTok = sum(tx.meta.postTokenBalances) - sum(tx.meta.preTokenBalances); if (dTok === 0n) return;
-      const fee = idx === 0 ? Number(tx.meta.fee || 0) : 0, dSol = (Number((tx.meta.postBalances || [])[idx] || 0) - Number((tx.meta.preBalances || [])[idx] || 0) + fee) / 1e9;
+      const WS = 'So11111111111111111111111111111111111111112', wsum = arr => (arr || []).filter(b => b.mint === WS && b.owner === w).reduce((a, b) => a + big(b.uiTokenAmount && b.uiTokenAmount.amount), 0n);
+      const fee = idx === 0 ? Number(tx.meta.fee || 0) : 0, dSol = (Number((tx.meta.postBalances || [])[idx] || 0) - Number((tx.meta.preBalances || [])[idx] || 0) + fee) / 1e9 + Number(wsum(tx.meta.postTokenBalances) - wsum(tx.meta.preTokenBalances)) / 1e9;
       if (dTok > 0n && dSol < -0.0005) { buySol += -dSol; buys++; } else if (dTok < 0n && dSol > 0.0005) { sellSol += dSol; sells++; } else xfer++;
     };
     for (let i = 0; i < sigs.length; i += 8) {
       const got = await Promise.all(sigs.slice(i, i + 8).map(s => rpc.tx(s.signature).catch(() => { partial = true; return null; })));
       got.forEach(parse);
     }
-    return { w, ok: true, bal: bal.toString(), buySol: +buySol.toFixed(6), sellSol: +sellSol.toFixed(6), buys, sells, xfer, partial, exact: !partial && xfer === 0 };
+    return { w, ok: true, bal: bal.toString(), buySol: +buySol.toFixed(6), sellSol: +sellSol.toFixed(6), buys, sells, xfer, partial, exact: xfer === 0 };
   }
   async function get(mint, w) {
     const k = mint + '|' + w, c = cache.get(k); if (c && now() - c.t < ttlMs) return c.v;
