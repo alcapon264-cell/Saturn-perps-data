@@ -57,6 +57,20 @@ export function createLedgerSync({ store, rpc, now = Date.now, pageSize = 100, m
         for (let g = 0; g < 50 && !hit; g++) { const page = await rpc.signatures(wallet, { before, limit: pageSize }); if (!page || !page.length) break;
           for (const x of page) { if (x.signature === s.newest) { hit = true; break; } fresh.push(x); } before = page[page.length - 1].signature; }
         await ingest(wallet, fresh.filter(x => !x.err).map(x => x.signature), s); if (fresh.length) s.newest = fresh[0].signature; }
+      /* 1b. history of a wallet that was stored in track-from-start mode. Its original checkpoint (newest / before / done / mode / startedAt / status) is
+       * NEVER rewritten. Older transactions are read with a separate cursor (s.hist) from the newest end backward; the small overlap with what the head
+       * already indexed is harmless because events are unique by id. Only runs when full-history mode is on (trackFromStart false). */
+      const histMode = !trackFromStart && s.mode === 'from-start';
+      if (histMode && !s.hist) s.hist = { before: null, done: false, startedAt: now(), txCount: 0, status: 'partial' };
+      if (histMode && !s.hist.done) {
+        const h = s.hist;
+        while (!h.done && budget > 0) {
+          const page = await rpc.signatures(wallet, { before: h.before, limit: pageSize });
+          if (!page || !page.length) { h.done = true; break; }
+          const sigs = page.filter(x => !x.err).map(x => x.signature); budget -= sigs.length; const n = await ingest(wallet, sigs, s); h.txCount += n;
+          h.before = page[page.length - 1].signature; s.updatedAt = now(); await store.saveState(wallet, s);   /* checkpoint every page: an interrupted run resumes at h.before */
+        }
+      }
       /* 2. retry failures */
       const retry = Object.keys(s.failed).filter(k => s.failed[k] < maxRetries); if (retry.length) { budget -= retry.length; await ingest(wallet, retry, s); }
       /* 3. backfill backward */
@@ -68,6 +82,10 @@ export function createLedgerSync({ store, rpc, now = Date.now, pageSize = 100, m
         s.before = page[page.length - 1].signature; s.updatedAt = now(); await store.saveState(wallet, s);   /* checkpoint every page: an interrupted run resumes here */
       }
       const stuck = Object.keys(s.failed).filter(k => s.failed[k] >= maxRetries).length;
+      if (histMode) {   /* the original status ('tracking') is kept; the history has its own */
+        s.hist.status = s.hist.done ? (stuck || Object.keys(s.failed).length ? 'complete-with-gaps' : 'complete') : 'partial'; s.stuck = stuck; s.updatedAt = now(); await store.saveState(wallet, s);
+        return { wallet, status: s.hist.status, done: s.hist.done, txCount: s.txCount, eventCount: s.eventCount, pendingRetries: Object.keys(s.failed).length, history: true };
+      }
       s.status = s.done ? (stuck || Object.keys(s.failed).length ? 'complete-with-gaps' : 'complete') : 'partial'; s.stuck = stuck; s.updatedAt = now(); await store.saveState(wallet, s);
       return { wallet, status: s.status, done: s.done, txCount: s.txCount, eventCount: s.eventCount, pendingRetries: Object.keys(s.failed).length };
     } catch (e) {
