@@ -5,8 +5,37 @@
  * more), and token moves with no matching SOL move (transfers, other-token swaps) are counted in `xfer` and make exact=false (partial=true means older history was not read, so the totals are approximate).
  * Results are cached per mint+wallet; nothing is guessed or filled in. */
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-export function createTokPnl({ rpc, now = Date.now, maxSigs = 40, ttlMs = 30 * 60 * 1000, conc = 8, workers = 12 } = {}) {
+export function createTokPnl({ rpc, api = null, now = Date.now, maxSigs = 40, ttlMs = 30 * 60 * 1000, conc = 8, workers = 12, snapMs = 120000, snapPages = 3 } = {}) {
   const cache = new Map(), inflight = new Map();
+  /* Indexed profit data (Solana Tracker token-traders, one call = up to 200 holders). api = { key, fetchImpl, base }. The key stays server-side.
+   * A snapshot per mint is kept for snapMs; holders missing from a complete snapshot have no buys on record (none:true). If the API fails or
+   * rate-limits, the chain-reading path below takes over for a while. */
+  const snaps = new Map(), snapJobs = new Map(); let apiDownUntil = 0;
+  const num = x => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
+  async function loadSnap(mint) {
+    const map = new Map(); let cursor = '', complete = false;
+    for (let pg = 0; pg < snapPages; pg++) {
+      const u = (api.base || 'https://data.solanatracker.io') + '/v2/pnl/tokens/' + mint + '/traders?sort=holding&direction=desc&limit=200&excludeZeroBuys=false&excludeArbitrage=false' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+      const r = await api.fetchImpl(u, { headers: { 'x-api-key': api.key, accept: 'application/json' } });
+      if (!r || !r.ok) { const e = new Error('api ' + (r && r.status)); e.status = r && r.status; throw e; }
+      const j = await r.json();
+      for (const t of (j && j.traders) || []) {
+        if (!t || !B58.test(String(t.wallet || ''))) continue;
+        const pt = t.pnl && t.pnl.token, cur = t.current || t.position || {};
+        const cost = num(t.buyUsd) || num(t.invested), sell = num(t.sellUsd) || num(t.proceeds);
+        const total = pt && pt.total != null ? num(pt.total) : sell + num(cur.value) - cost;
+        map.set(t.wallet, cost > 0 ? { w: t.wallet, ok: true, api: true, costUsd: cost, pnlUsd: total, exact: true, partial: false } : { w: t.wallet, ok: true, api: true, none: true, exact: true, partial: false });
+      }
+      const pgn = (j && j.pagination) || {}; cursor = pgn.nextCursor || '';
+      if (!pgn.hasMore || !cursor) { complete = true; break; }
+    }
+    return { t: now(), map, complete };
+  }
+  function snapFor(mint) {
+    const c = snaps.get(mint); if (c && now() - c.t < snapMs) return c;
+    if (!snapJobs.has(mint)) snapJobs.set(mint, loadSnap(mint).then(v => { snaps.set(mint, v); if (snaps.size > 60) snaps.delete(snaps.keys().next().value); }, e => { apiDownUntil = now() + (e && e.status === 429 ? 60000 : 20000); }).finally(() => snapJobs.delete(mint)));
+    return null;
+  }
   const big = x => { try { return BigInt(x); } catch { return 0n; } };
   async function oneWallet(mint, w) {
     const ta = await rpc.raw('getTokenAccountsByOwner', [w, { mint }, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
@@ -58,7 +87,11 @@ export function createTokPnl({ rpc, now = Date.now, maxSigs = 40, ttlMs = 30 * 6
   function request(mint, wallets) {
     if (!B58.test(String(mint || ''))) return { error: 'bad_mint' };
     const ws = [...new Set((wallets || []).filter(w => B58.test(w)))].slice(0, 60), ready = [], pending = [], fresh = [];
+    const useApi = !!(api && api.key && now() >= apiDownUntil), snap = useApi ? snapFor(mint) : null;
+    if (useApi && !snap && snapJobs.has(mint)) return { mint, wallets: [], pending: ws };
+    const snapNow = useApi ? (snaps.get(mint) || null) : null;
     for (const w of ws) {
+      if (snapNow && now() - snapNow.t < snapMs) { const a = snapNow.map.get(w); if (a) { ready.push(a); continue; } if (snapNow.complete) { ready.push({ w, ok: true, api: true, none: true, exact: true, partial: false }); continue; } }
       const c = cache.get(mint + '|' + w);
       if (c && now() - c.t < ttlMs) { ready.push(c.v); continue; }
       pending.push(w);

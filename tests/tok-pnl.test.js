@@ -21,3 +21,17 @@ test('request() answers at once with pending, then ready after the background wo
   await new Promise(r => setTimeout(r, 30));
   const b = p.request(M, [W]); assert.equal(b.wallets.length, 1); assert.deepEqual(b.pending, []); assert.equal(b.wallets[0].buys, 1);
 });
+
+test('api snapshot: holders come from the indexed API, missing ones have none, the key is sent as a header only', async () => {
+  const { createTokPnl } = await import('../src/tok-pnl.js');
+  const mint = 'So11111111111111111111111111111111111111112', A = '4rXYhaQnKaVxLq3Z7JmWc8Rk9pVd5sTgUy2Nb1FeQnpB', Z = '8Mt6hbQnKaVxLq3Z7JmWc8Rk9pVd5sTgUy2Nb1FeXB4s';
+  const urls = []; let hdr = null;
+  const fetchImpl = async (u, o) => { urls.push(u); hdr = o.headers; return { ok: true, status: 200, json: async () => ({ traders: [{ wallet: A, buyUsd: 100, sellUsd: 20, pnl: { token: { total: 55 } } }], pagination: { hasMore: false } }) }; };
+  const t = createTokPnl({ rpc: { raw: async () => { throw new Error('no rpc'); }, signatures: async () => [], tx: async () => null }, api: { key: 'k', fetchImpl } });
+  const r1 = t.request(mint, [A, Z]); assert.deepEqual(r1.pending, [A, Z]);
+  await new Promise(r => setTimeout(r, 20));
+  const r2 = t.request(mint, [A, Z]); assert.equal(r2.pending.length, 0);
+  const a = r2.wallets.find(x => x.w === A), z = r2.wallets.find(x => x.w === Z);
+  assert.equal(a.costUsd, 100); assert.equal(a.pnlUsd, 55); assert.equal(z.none, true);
+  assert.equal(hdr['x-api-key'], 'k'); assert.ok(urls[0].includes('/v2/pnl/tokens/' + mint + '/traders') && !urls[0].includes('k='));
+});
