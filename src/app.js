@@ -15,6 +15,7 @@ import { createLedgerSync, createPgStore } from './ledger-sync.js';
 import { createChampions } from './champions.js';
 import { createSolRpc } from './ledger-rpc.js';
 import { createTokPnl } from './tok-pnl.js';
+import { createTokRisk } from './tok-risk.js';
 import { createMetrics } from './metrics.js';
 import { createLimiter, clientIp } from './limits.js';
 import { createStore } from './store.js';
@@ -217,6 +218,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   /* r225 trading ledger: reads stored events; the historical sync only runs when LEDGER_RPC_URL (server-side, https) is set. Off by default. */
   const ledgerStore = (ledgerDb || db) ? createPgStore(ledgerDb || db) : null, ledgerQueue = new Set(); let ledgerSync = null, ledgerTimer = null, ledgerActive = 0;
   const ledgerRpcUrl = (cfg.ledgerRpcUrl || process.env.LEDGER_RPC_URL || '').trim();
+  const tokRisk = createTokRisk({ api: (process.env.SOLANA_TRACKER_KEY || '').trim() ? { key: (process.env.SOLANA_TRACKER_KEY || '').trim(), fetchImpl: viewFetchImpl } : null, log });
   let tokPnl = null; try { if (ledgerRpcUrl) { const stKey = (process.env.SOLANA_TRACKER_KEY || '').trim(); tokPnl = createTokPnl({ rpc: createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }), api: stKey ? { key: stKey, fetchImpl: viewFetchImpl } : null, log }); } } catch (e) { log('tok pnl disabled:', e.message); }
   let ledgerRpc = null; const ledgerBackfill = process.env.LEDGER_BACKFILL === '1';
   if (ledgerStore && ledgerRpcUrl) { try { ledgerRpc = createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }); ledgerSync = createLedgerSync({ store: ledgerStore, rpc: ledgerRpc, trackFromStart: process.env.LEDGER_BACKFILL !== '1', log }); } catch (e) { log('ledger disabled:', e.message); } }
@@ -277,6 +279,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
         } catch { return hit && t0 - hit.at < 10 * 60 * 1000 ? [200, hit.v] : [503, { ok: false, error: 'gt_unavailable' }]; }
       }
       if (path === '/v1/tok/meta') { const ms = String(q.get('m') || '').split(',').filter(Boolean).slice(0, 50); if (!ms.length) return [400, { ok: false, error: 'no_mints' }]; return [200, { ok: true, ...(await tokMeta.resolve(ms)) }]; }   /* profile data does not depend on the live stream */
+      if (path === '/v1/tok/risk') { const r = await tokRisk.request(String(q.get('m') || '')); return r.error ? [400, { ok: false, error: r.error }] : r.unavailable ? [503, { ok: false, error: 'risk_unavailable' }] : [r.ok ? 200 : 502, r.ok ? r : { ok: false, error: 'risk_failed' }]; }
       if (path === '/v1/tok/pnl') { if (!tokPnl) return [503, { ok: false, error: 'pnl_unavailable' }]; const r = tokPnl.request(String(q.get('m') || ''), String(q.get('w') || '').split(',').filter(Boolean)); return r.error ? [400, { ok: false, error: r.error }] : [200, { ok: true, ...r }]; }
       const tl = tokLiveRef.v; if (!tl) return [503, { ok: false, error: 'unavailable' }];
       if (path === '/v1/tok/trader') { const w = String(q.get('w') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
