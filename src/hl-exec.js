@@ -49,7 +49,9 @@ const refuse = (code, error, message, extra) => Object.assign(new Error(error), 
 
 export function hlConfig(env) {
   const num = (v, d, lo, hi) => { const n = Number(v); return v != null && v !== '' && Number.isFinite(n) && n >= lo && n <= hi ? n : d; };
-  const list = String(env.HL_VERIFIED_MARKETS || '').split(',').map(s => s.trim().toUpperCase()).filter(k => k && VIEW_MARKET_TABLE[k]);
+  /* r185 owner approved trading on these 15 markets (2026-12-07), so they are active without a Render list edit. Still requires HL_EXECUTION_ENABLED=1 and Hyperliquid listing the coin. */
+  const APPROVED = ['TON', 'ATOM', 'FIL', 'ETC', 'XLM', 'HBAR', 'ICP', 'LDO', 'CRV', 'TAO', 'STX', 'MKR', 'JTO', 'PYTH', 'EIGEN'];
+  const list = [...new Set([...String(env.HL_VERIFIED_MARKETS || '').split(',').map(s => s.trim().toUpperCase()), ...APPROVED])].filter(k => k && VIEW_MARKET_TABLE[k]);
   const requested = /^1$/.test(String(env.HL_EXECUTION_ENABLED || ''));
   const fw = String(env.SATURN_PERPS_FEE_WALLET_EVM || '').trim();   /* r131 Saturn fee wallet (an address only, never a key) */
   return { requested, enabled: HL_EXECUTE_VERIFIED && requested, verifiedMarkets: list, feeWallet: ADDR.test(fw) ? fw.toLowerCase() : null, builderMinUsd: 100,

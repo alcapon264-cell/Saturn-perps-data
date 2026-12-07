@@ -75,7 +75,9 @@ test('production switches (r130: code switch approved ON): real money needs HL_E
   assert.equal(off.hl.enabled, false, 'without the Render setting nothing can trade');
   const c = loadConfig({ DATABASE_URL: 'postgres://x@y/z', ALLOWED_ORIGINS: 'https://a.b', HL_EXECUTION_ENABLED: '1', HL_VERIFIED_MARKETS: 'HYPE,ZEC,SOL,NOPE' });
   assert.equal(c.hl.requested, true); assert.equal(c.hl.enabled, true);
-  assert.deepEqual(c.hl.verifiedMarkets, ['HYPE', 'ZEC'], 'only the 8 Hyperliquid markets can be listed (SOL / unknown dropped)');
+  assert.deepEqual(c.hl.verifiedMarkets.slice(0, 2), ['HYPE', 'ZEC'], 'listed markets first (SOL / unknown dropped)');
+  assert.ok(!c.hl.verifiedMarkets.includes('SOL') && !c.hl.verifiedMarkets.includes('NOPE'));
+  assert.ok(c.hl.verifiedMarkets.includes('TON') && c.hl.verifiedMarkets.includes('EIGEN'), 'r185 approved markets are always active');
   assert.equal(hlConfig({}).maxOrderUsd, 50); assert.equal(hlConfig({ HL_MAX_ORDER_USD: '999999999' }).maxOrderUsd, 50, 'out-of-range limit ignored');
 });
 
