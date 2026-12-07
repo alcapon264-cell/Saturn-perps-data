@@ -81,8 +81,9 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
   }
   /* One at a time (the plan allows about 3 requests a second), 429 retried after a pause; top 20 only, kept 24 h to save credits. */
   const TOK_TTL = 7 * 86400000; const tokQ = []; let tokRun = false;
-  async function tokPump() {
-    if (tokRun) return; tokRun = true;
+  let tokW = 0;
+  async function tokWorker() {
+    tokW++;
     try {
       while (tokQ.length) {
         const w = tokQ.shift(); let ok = false;
@@ -91,10 +92,11 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
           catch (e) { if (!/429/.test(String(e && e.message))) { tokC.set(w, { t: now() - TOK_TTL + 600000, list: [] }); break; } await new Promise(r => setTimeout(r, 1200 * (a + 1))); }
         }
         tokJ.delete(w);
-        await new Promise(r => setTimeout(r, 380));
+        await new Promise(r => setTimeout(r, 950));
       }
-    } finally { tokRun = false; }
+    } finally { tokW--; }
   }
+  function tokPump() { while (tokW < 3 && tokQ.length > tokW) tokWorker().catch(() => {}); }
   function wantTokens(rows) {
     if (!ext || !ext.key) return;
     for (const r of rows.slice(0, 100)) {
@@ -102,7 +104,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
       tokJ.add(r.wallet); tokQ.push(r.wallet);
     }
     if (tokC.size > 600) tokC.delete(tokC.keys().next().value);
-    tokPump().catch(() => {});
+    tokPump();
   }
   /* pump.fun usernames and pictures for market wallets (the names people know them by); one at a time, kept 7 days, misses kept 6 hours. */
   const pfC = new Map(), pfJ = new Set(), pfQ = []; let pfRun = false;
@@ -112,17 +114,21 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     const j = await r.json() || {}, img = String(j.profile_image || j.profileImage || '');
     return { name: String(j.username || '').slice(0, 40), avatar: /^https:\/\//.test(img) ? img : '' };
   }
-  async function pfPump() {
-    if (pfRun) return; pfRun = true;
+  let pfW = 0;
+  async function pfWorker() {
+    pfW++;
     try {
       while (pfQ.length) {
         const w = pfQ.shift();
         try { pfC.set(w, { t: now(), v: await loadPf(w) }); } catch (e) { pfC.set(w, { t: now() - 7 * 86400000 + 6 * 3600000, v: null }); try { log('champions pump.fun profile', String(e && e.message || e).slice(0, 60)); } catch {} }
         pfJ.delete(w);
-        await new Promise(r => setTimeout(r, 250));
+        await new Promise(r => setTimeout(r, 120));
       }
-    } finally { pfRun = false; }
+    } finally { pfW--; }
   }
+  function pfPump() { while (pfW < 8 && pfQ.length > pfW) pfWorker().catch(() => {}); }
+  /* a first view waits a few seconds for the queues so the top rows arrive with names and icons already in */
+  async function settle(ms) { const end = Date.now() + ms; while ((tokQ.length || tokW || pfQ.length || pfW) && Date.now() < end) await new Promise(r => setTimeout(r, 100)); }
   function wantPf(rows) {
     if (!ext || !ext.fetchImpl) return;
     for (const r of rows.slice(0, 100)) {
@@ -131,7 +137,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
       pfJ.add(r.wallet); pfQ.push(r.wallet);
     }
     if (pfC.size > 600) pfC.delete(pfC.keys().next().value);
-    pfPump().catch(() => {});
+    pfPump();
   }
   const withPf = r => { const c = pfC.get(r.wallet), v = c && c.v; if (!v) return r; const o = { ...r }; if (!o.name && v.name) o.name = v.name; if (!o.avatar && v.avatar) o.avatar = v.avatar; return o; };
   const withTokens = rows => rows.map(r => { const c = tokC.get(r.wallet); const x = withPf(r); return c && c.list.length ? { ...x, tokens: c.list } : x; });
@@ -167,6 +173,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     if ((kind === 'traders' || kind === 'perps') && !(period in WIN)) return [400, { ok: false, error: 'bad_period' }];
     let r; try { r = await cached(kind + '|' + (kind !== 'streaks' ? period : '-'), async () => { if (kind === 'streaks') return streaks(); if (kind === 'perps') return perpsMarket(period); if (ext && ext.key) { try { const m = await market(period); if (m.rows.length) { try { const own = await traders(period); const mine = new Map((own.rows || []).map(x => [x.wallet, x])); m.rows.forEach(x => { if (mine.has(x.wallet)) x.saturn = true; }); m.own = mine; } catch {} return m; } } catch (e) { log('champions market failed', String(e && e.message || e).slice(0, 160)); } } return traders(period); }); } catch (e) { log('champions failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
     if (r.error) return [503, { ok: false, error: r.error }];
+    if (kind === 'traders' && r.rows && r.rows.length) { try { wantTokens(r.rows.slice(0, limit)); wantPf(r.rows.slice(0, limit)); await settle(q.get('wait') === '0' ? 0 : 6000); } catch {} }
     let mine = ADDR.test(w) ? r.rows.find(x => x.wallet === w) : null; if (!mine && r.own && r.own.has(w)) { const ov = r.own.get(w).value; mine = { rank: r.rows.filter(x => x.value > ov).length + 1, value: ov, projected: true }; }
     return [200, { ok: true, kind, period: kind !== 'streaks' ? period : null, rows: (kind === 'traders' ? (wantTokens(r.rows.slice(0, limit)), wantPf(r.rows.slice(0, limit)), withTokens(r.rows.slice(0, limit))) : r.rows.slice(0, limit)), me: mine ? (mine.projected ? { rank: mine.rank, value: mine.value, projected: true } : { rank: mine.rank, value: mine.value }) : null, total: r.rows.length, at: now() }];
   }

@@ -96,7 +96,7 @@ test('champions: top traders get up to three token icons from their positions (f
   const A = '4rXYhaQnKaVxLq3Z7JmWc8Rk9pVd5sTgUy2Nb1FeQnpB', M = 'So11111111111111111111111111111111111111112';
   const fetchImpl = async (u) => ({ ok: true, status: 200, json: async () => u.includes('/positions') ? { positions: [{ token: M, meta: { symbol: 'WSOL', image: 'https://x.test/s.png' } }, { token: 'bad', meta: {} }] } : { traders: [{ wallet: A, period: { realized: 10 } }] } });
   const ch = createChampions({ db: { query: async () => ({ rows: [] }) }, ledgerStore: { events: async () => [] }, solUsd: () => 100, api: { key: 'k', fetchImpl } });
-  const q = () => new URLSearchParams('kind=traders&period=30d&limit=10');
+  const q = () => new URLSearchParams('kind=traders&period=30d&limit=10&wait=0');
   const [, b1] = await ch.api(q()); assert.equal(b1.rows[0].tokens, undefined);
   await new Promise(r => setTimeout(r, 30));
   const [, b2] = await ch.api(q()); assert.deepEqual(b2.rows[0].tokens, [{ mint: M, symbol: 'WSOL', image: 'https://x.test/s.png' }]);
