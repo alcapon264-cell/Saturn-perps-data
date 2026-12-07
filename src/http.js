@@ -18,6 +18,15 @@ export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth
     inflight.set(key, p); return p;
   }
 
+  /* stale-while-revalidate: the 47-market list takes seconds to build, so a request is answered at once from the last build (at most maxStaleMs old)
+   * and the rebuild runs in the background; only the very first request, or one after a long idle, waits for a build. */
+  async function cachedSwr(key, ttlMs, maxStaleMs, fn) {
+    const t = now(), c = cache.get(key);
+    if (c && t - c.at < ttlMs) return c.v;
+    if (c && t - c.at < maxStaleMs) { cached(key, 0, fn).catch(() => {}); return c.v; }
+    return cached(key, ttlMs, fn);
+  }
+  let lastMk = 0, mkTimer = null;
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { ...HEADERS, ...extra }); res.end(JSON.stringify(obj)); };
   const err = (res, code, error, extra) => send(res, code, { ok: false, error }, extra);
 
@@ -151,7 +160,8 @@ export function createHttpHandler({ cfg, store, limiter, now, metrics, getHealth
       if (limiter(ip + '|' + path, max)) { metrics?.inc('http_rate_limited'); return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' }); }
 
       if (path === '/v1/perps/markets') {
-        const v = await cached('markets', 1000, getMarketsView);
+        const v = await cachedSwr('markets', 1000, 30000, getMarketsView);
+        lastMk = now(); if (!mkTimer && typeof setInterval === 'function') { mkTimer = setInterval(() => { if (now() - lastMk > 60000) { clearInterval(mkTimer); mkTimer = null; return; } cached('markets', 0, getMarketsView).catch(() => {}); }, 4000); mkTimer.unref && mkTimer.unref(); }
         return send(res, 200, { ok: true, source: SOURCE, timeBasis: 'receive_time', serverTime: Math.floor(now() / 1000), markets: v, build: { commit: cfg.buildCommit || null, viewMarketsConfigured: !!(cfg.view && cfg.view.markets.length), crossCheckConfigured: !!(cfg.view && cfg.view.coingeckoKey) }, ...(v.some(x => x.viewOnly) ? { attribution: { viewOnlyPrices: 'Hyperliquid', crossCheck: 'CoinGecko', text: 'View-only prices from Hyperliquid · checked with CoinGecko' } } : {}) }, cors);
       }
 
