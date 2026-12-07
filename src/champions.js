@@ -29,7 +29,13 @@ export function rankTraders(positionsByWallet, sinceSec, solUsd) {
 
 export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log = () => {}, api: ext = null }) {
   const cache = new Map();
-  async function cached(key, fn) { const c = cache.get(key); if (c && now() - c.at < 60000) return c.v; const v = await fn(); cache.set(key, { at: now(), v }); if (cache.size > 40) cache.delete(cache.keys().next().value); return v; }
+  const good = new Map(); /* last good answer per list: served when a refresh fails (rate limit, outage) so the page never goes blank */
+  async function cached(key, fn) {
+    const c = cache.get(key); if (c && now() - c.at < 60000) return c.v;
+    let v; try { v = await fn(); } catch (e) { const g = good.get(key); if (g && now() - g.at < 86400000) { cache.set(key, { at: now() - 40000, v: g.v }); return g.v; } throw e; }
+    if (v && !v.error) good.set(key, { at: now(), v }); else { const g = good.get(key); if (g && now() - g.at < 86400000) v = g.v; }
+    cache.set(key, { at: now(), v }); if (cache.size > 40) cache.delete(cache.keys().next().value); return v;
+  }
   async function traders(period) {
     const px = solUsd(); if (!(px > 0)) return { error: 'price_unavailable' };
     const w = await db.query("SELECT DISTINCT wallet FROM ledger_events WHERE chain = 'sol' LIMIT 500");
@@ -43,7 +49,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
   const DAYS = { '24h': 1, '7d': 7, '30d': 30, all: 90 };
   async function market(period) {
     const u = (ext.base || 'https://data.solanatracker.io') + '/v2/pnl/leaderboard/top?days=' + DAYS[period] + '&sort=realized&direction=desc&limit=200&minTrades=3&minDays=1&minInvested=1';
-    const r = await ext.fetchImpl(u, { headers: { 'x-api-key': ext.key, accept: 'application/json' } });
+    let r; for (let a = 0; a < 4; a++) { r = await ext.fetchImpl(u, { headers: { 'x-api-key': ext.key, accept: 'application/json' } }); if (!r || r.status !== 429) break; await new Promise(z => setTimeout(z, 1500 * (a + 1))); }
     if (!r || !r.ok) { let b = ''; try { b = String(await r.text()).slice(0, 140).replace(/\s+/g, ' '); } catch {} throw new Error('leaderboard ' + (r && r.status) + ' ' + b); }
     const j = await r.json(), list = (j && j.traders) || [];
     if (list[0]) { try { log('champions api sample keys:', Object.keys(list[0]).join(',').slice(0, 200)); } catch {} }
@@ -92,11 +98,11 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
           catch (e) { if (!/429/.test(String(e && e.message))) { tokC.set(w, { t: now() - TOK_TTL + 600000, list: [] }); break; } await new Promise(r => setTimeout(r, 1200 * (a + 1))); }
         }
         tokJ.delete(w);
-        await new Promise(r => setTimeout(r, 950));
+        await new Promise(r => setTimeout(r, 1000));
       }
     } finally { tokW--; }
   }
-  function tokPump() { while (tokW < 3 && tokQ.length > tokW) tokWorker().catch(() => {}); }
+  function tokPump() { while (tokW < 2 && tokQ.length > tokW) tokWorker().catch(() => {}); }
   function wantTokens(rows) {
     if (!ext || !ext.key) return;
     for (const r of rows.slice(0, 100)) {
