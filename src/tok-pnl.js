@@ -5,7 +5,7 @@
  * more), and token moves with no matching SOL move (transfers, other-token swaps) are counted in `xfer` and make exact=false (partial=true means older history was not read, so the totals are approximate).
  * Results are cached per mint+wallet; nothing is guessed or filled in. */
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-export function createTokPnl({ rpc, now = Date.now, maxSigs = 20, ttlMs = 30 * 60 * 1000, conc = 8, workers = 12 } = {}) {
+export function createTokPnl({ rpc, now = Date.now, maxSigs = 40, ttlMs = 30 * 60 * 1000, conc = 8, workers = 12 } = {}) {
   const cache = new Map(), inflight = new Map();
   const big = x => { try { return BigInt(x); } catch { return 0n; } };
   async function oneWallet(mint, w) {
