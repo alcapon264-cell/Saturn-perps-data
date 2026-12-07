@@ -202,3 +202,10 @@ test('r142 audit: Polymarket rate limit (429) -> 503 polymarket_busy (honest), n
   const h = await pm2.history(YES, 'all'); assert.deepEqual(h.points, []);
   assert.ok(log[0].includes('interval=max') && !log[0].includes('bucket_seconds'));
 });
+
+test('book(): sorted best levels from the CLOB, bad token rejected', async () => {
+  const pm = createPmData({ fetchImpl: fakeFetch([[new RegExp('/book\\?token_id=' + YES), () => ({ bids: [{ price: '0.30', size: '10' }, { price: '0.35', size: '4' }, { price: '0', size: '9' }], asks: [{ price: '0.40', size: '7' }, { price: '0.37', size: '2' }], last_trade_price: '0.36', tick_size: '0.01' })]]) });
+  const b = await pm.book(YES);
+  assert.deepEqual(b.bids.map(l => l.p), [0.35, 0.3]); assert.deepEqual(b.asks.map(l => l.p), [0.37, 0.4]); assert.equal(b.last, 0.36);
+  assert.equal((await pm.handle('/v1/pm/book', new URLSearchParams('token=abc'), '1.1.1.1'))[0], 400);
+});

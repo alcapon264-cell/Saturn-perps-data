@@ -336,6 +336,13 @@ export function createPmData({ fetchImpl = globalThis.fetch, limiter, now = Date
     pts.sort((a, b) => a.t - b.t);
     return { token, range, source: 'polymarket:data-api/v2/prices-history', points: pts };
   }
+  /* live order book of one outcome token (Polymarket CLOB /book): best levels on each side, nothing computed beyond sorting and trimming */
+  async function book(token) {
+    const b = await get(CLOB, '/book?token_id=' + token, 2000);
+    const lv = a => (Array.isArray(a) ? a : []).map(l => ({ p: num(l.price), s: num(l.size) })).filter(l => l.p > 0 && l.p < 1 && l.s > 0);
+    const bids = lv(b && b.bids).sort((x, y) => y.p - x.p).slice(0, 60), asks = lv(b && b.asks).sort((x, y) => x.p - y.p).slice(0, 60);
+    return { token, bids, asks, last: num(b && b.last_trade_price), tick: num(b && b.tick_size), source: 'polymarket:clob/book', at: Math.floor(now() / 1000) };
+  }
   async function quote(slug, outcome, usd) {
     const m = await market(slug), side = outcome === 'no' ? m.no : m.yes;
     if (!m.acceptingOrders) throw Object.assign(new Error('market_closed'), { code: 409 });
@@ -364,6 +371,7 @@ export function createPmData({ fetchImpl = globalThis.fetch, limiter, now = Date
       if (path === '/v1/pm/search') { const s = String(q.get('q') || '').trim(); if (s.length < 2 || s.length > 80) return [400, { ok: false, error: 'bad_query' }]; return [200, { ok: true, ...(await search(s)) }]; }
       if (path === '/v1/pm/market') { const s = String(q.get('slug') || ''); if (!SLUG.test(s)) return [400, { ok: false, error: 'bad_slug' }]; return [200, { ok: true, market: await market(s) }]; }
       if (path === '/v1/pm/history') { const t = String(q.get('token') || ''); if (!TOKEN.test(t)) return [400, { ok: false, error: 'bad_token' }]; return [200, { ok: true, ...(await history(t, String(q.get('range') || '1w'))) }]; }
+      if (path === '/v1/pm/book') { const t = String(q.get('token') || ''); if (!TOKEN.test(t)) return [400, { ok: false, error: 'bad_token' }]; return [200, { ok: true, ...(await book(t)) }]; }
       if (path === '/v1/pm/quote') {
         const s = String(q.get('slug') || ''), o = String(q.get('outcome') || ''), usd = Number(q.get('usd'));
         if (!SLUG.test(s) || !['yes', 'no'].includes(o) || !(usd >= 1 && usd <= 100000)) return [400, { ok: false, error: 'bad_request' }];
@@ -385,5 +393,5 @@ export function createPmData({ fetchImpl = globalThis.fetch, limiter, now = Date
       return [502, { ok: false, error: 'polymarket_unavailable' }];
     }
   }
-  return Object.freeze({ handle, feed, tags, event, search, market, history, quote, updown, positions, selfCheck, get lastCheck() { return lastCheck; } });
+  return Object.freeze({ handle, feed, tags, event, search, market, history, book, quote, updown, positions, selfCheck, get lastCheck() { return lastCheck; } });
 }
