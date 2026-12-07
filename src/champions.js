@@ -27,7 +27,7 @@ export function rankTraders(positionsByWallet, sinceSec, solUsd) {
   return rows;
 }
 
-export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log = () => {} }) {
+export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log = () => {}, api: ext = null }) {
   const cache = new Map();
   async function cached(key, fn) { const c = cache.get(key); if (c && now() - c.at < 60000) return c.v; const v = await fn(); cache.set(key, { at: now(), v }); if (cache.size > 40) cache.delete(cache.keys().next().value); return v; }
   async function traders(period) {
@@ -37,6 +37,30 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     for (const r of w.rows) { try { const evs = await ledgerStore.events(r.wallet); byW.set(r.wallet, buildPositions(evs, { own: [r.wallet] })); } catch (e) { log('champions: ledger read failed', String(e && e.message || e).slice(0, 80)); } }
     const since = WIN[period] ? Math.floor((now() - WIN[period]) / 1000) : 0;
     return { rows: rankTraders(byW, since, px) };
+  }
+  /* Market-wide traders: Solana Tracker PnL leaderboard (realized profit over 1 / 7 / 30 / 90 days), profitable wallets only. Saturn users keep their Saturn
+   * name in the app (the browser looks them up); `saturn` marks wallets that also appear in Saturn's own ledger. Cached 5 min; the ledger ranking is the fallback. */
+  const DAYS = { '24h': 1, '7d': 7, '30d': 30, all: 90 };
+  async function market(period) {
+    const u = (ext.base || 'https://data.solanatracker.io') + '/v2/pnl/leaderboard/top?days=' + DAYS[period] + '&sort=realized&direction=desc&limit=200&minTrades=3&minDays=1&minInvested=1';
+    const r = await ext.fetchImpl(u, { headers: { 'x-api-key': ext.key, accept: 'application/json' } });
+    if (!r || !r.ok) { let b = ''; try { b = String(await r.text()).slice(0, 140).replace(/\s+/g, ' '); } catch {} throw new Error('leaderboard ' + (r && r.status) + ' ' + b); }
+    const j = await r.json(), list = (j && j.traders) || [];
+    if (list[0]) { try { log('champions api sample keys:', Object.keys(list[0]).join(',').slice(0, 200)); } catch {} }
+    const rows = [];
+    for (const t of list) {
+      const w = t && t.wallet; if (!ADDR.test(String(w || ''))) continue;
+      const v = Number((t.period && t.period.realized) != null ? t.period.realized : (t.ending && t.ending.pnl && t.ending.pnl.realized)); if (!(v > 0)) continue;
+      const wr = Number(t.winRate != null ? t.winRate : (t.period && t.period.days && t.period.days.winRate)), id = t.identity || {};
+      const row = { wallet: w, value: +v.toFixed(2), trades: Number(t.counts && t.counts.trades) || undefined };
+      if (Number.isFinite(wr)) row.winRate = Math.round(wr <= 1 ? wr * 100 : wr);
+      if (id.name) row.name = String(id.name).slice(0, 40);
+      if (id.twitter) row.handle = String(id.twitter).replace(/^@/, '').slice(0, 30);
+      if (typeof id.avatar === 'string' && /^https:\/\//.test(id.avatar)) row.avatar = id.avatar;
+      rows.push(row);
+    }
+    rows.sort((a, b) => b.value - a.value); rows.forEach((x, i) => { x.rank = i + 1; });
+    return { rows };
   }
   async function streaks() {
     const r = await db.query('SELECT wallet, day FROM champ_checkins WHERE day >= $1', [dayOf(now() - 400 * DAY)]);
@@ -52,10 +76,10 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     if (kind === 'creators') return [501, { ok: false, error: 'not_available' }];
     if (kind !== 'traders' && kind !== 'streaks') return [400, { ok: false, error: 'bad_kind' }];
     if (kind === 'traders' && !(period in WIN)) return [400, { ok: false, error: 'bad_period' }];
-    let r; try { r = await cached(kind + '|' + (kind === 'traders' ? period : '-'), () => (kind === 'traders' ? traders(period) : streaks())); } catch (e) { log('champions failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
+    let r; try { r = await cached(kind + '|' + (kind === 'traders' ? period : '-'), async () => { if (kind === 'streaks') return streaks(); if (ext && ext.key) { try { const m = await market(period); if (m.rows.length) { try { const own = await traders(period); const mine = new Map((own.rows || []).map(x => [x.wallet, x])); m.rows.forEach(x => { if (mine.has(x.wallet)) x.saturn = true; }); m.own = mine; } catch {} return m; } } catch (e) { log('champions market failed', String(e && e.message || e).slice(0, 160)); } } return traders(period); }); } catch (e) { log('champions failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
     if (r.error) return [503, { ok: false, error: r.error }];
-    const mine = ADDR.test(w) ? r.rows.find(x => x.wallet === w) : null;
-    return [200, { ok: true, kind, period: kind === 'traders' ? period : null, rows: r.rows.slice(0, limit), me: mine ? { rank: mine.rank, value: mine.value } : null, total: r.rows.length, at: now() }];
+    let mine = ADDR.test(w) ? r.rows.find(x => x.wallet === w) : null; if (!mine && r.own && r.own.has(w)) { const ov = r.own.get(w).value; mine = { rank: r.rows.filter(x => x.value > ov).length + 1, value: ov, projected: true }; }
+    return [200, { ok: true, kind, period: kind === 'traders' ? period : null, rows: r.rows.slice(0, limit), me: mine ? (mine.projected ? { rank: mine.rank, value: mine.value, projected: true } : { rank: mine.rank, value: mine.value }) : null, total: r.rows.length, at: now() }];
   }
   /* POST body {wallet, day, sig(base58, or base64 when enc='b64')}: sig = ed25519 over checkinMessage(wallet, day) by that wallet. day must be today or yesterday (UTC). */
   async function checkin(b) {

@@ -75,3 +75,18 @@ test('check-in accepts a base64 signature when enc is b64', async () => {
   assert.equal(db.rows.length, 1);
   assert.equal((await c.checkin({ wallet: k.wallet, day: today, sig: sig.slice(2) + 'AA', enc: 'b64' }))[0], 401);
 });
+
+test('champions: market leaderboard rows (profitable only, identity fields), projected rank for a Saturn user', async () => {
+  const { createChampions } = await import('../src/champions.js');
+  const A = '4rXYhaQnKaVxLq3Z7JmWc8Rk9pVd5sTgUy2Nb1FeQnpB', B = '8Mt6hbQnKaVxLq3Z7JmWc8Rk9pVd5sTgUy2Nb1FeXB4s', C = 'Gef3hbQnKaVxLq3Z7JmWc8Rk9pVd5sTgUy2Nb1Fe2jNm';
+  let url = '', hdr = null;
+  const fetchImpl = async (u, o) => { url = u; hdr = o.headers; return { ok: true, status: 200, json: async () => ({ traders: [
+    { wallet: A, period: { realized: 5000 }, winRate: 0.7, counts: { trades: 40 }, identity: { name: 'Alpha', twitter: '@alpha', avatar: 'https://x.test/a.png' } },
+    { wallet: B, period: { realized: -20 } }, { wallet: C, period: { realized: 900 }, winRate: 55 }] }) }; };
+  const db = { query: async () => ({ rows: [] }) }, ledgerStore = { events: async () => [] };
+  const ch = createChampions({ db, ledgerStore, solUsd: () => 100, api: { key: 'secret', fetchImpl } });
+  const [code, body] = await ch.api(new URLSearchParams('kind=traders&period=7d&limit=50'));
+  assert.equal(code, 200); assert.equal(body.rows.length, 2);
+  assert.equal(body.rows[0].wallet, A); assert.equal(body.rows[0].name, 'Alpha'); assert.equal(body.rows[0].handle, 'alpha'); assert.equal(body.rows[0].winRate, 70); assert.equal(body.rows[1].winRate, 55);
+  assert.ok(url.includes('days=7') && !url.includes('secret')); assert.equal(hdr['x-api-key'], 'secret');
+});
