@@ -36,6 +36,6 @@ export function createSolRpc({ fetchImpl, url, timeoutMs = 15000, attempts = 4, 
   }
   return { raw: call, signatures: (w, { before, limit = 100 } = {}) => call('getSignaturesForAddress', [w, { limit, commitment: 'finalized', ...(before ? { before } : {}) }]),
     balance: w => call('getBalance', [w, { commitment: 'confirmed' }]),
-    tx: sig => call('getTransaction', [sig, { encoding: 'json', commitment: 'finalized', maxSupportedTransactionVersion: 0 }]),
+    tx: sig => call('getTransaction', [sig, { encoding: 'json', commitment: 'finalized', maxSupportedTransactionVersion: 1 }]),   /* 1: version-1 transactions are returned too (with 0 the node answers "Transaction version (1) is not supported" and those trades were skipped) */
     stats: () => ({ ...st, byMethod: JSON.parse(JSON.stringify(st.byMethod)), avgLatencyMs: st.requests ? Math.round(st.latencySum / st.requests) : 0, secs: Math.max(1, (now() - st.since) / 1000), rps: +(st.requests / Math.max(1, (now() - st.since) / 1000)).toFixed(2) }) };
 }

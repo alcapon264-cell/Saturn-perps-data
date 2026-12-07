@@ -7,6 +7,7 @@
  * Events are unique by id, so re-running, overlapping runs and retries cannot create duplicates.
  * Provider calls are injected (rpc.signatures / rpc.tx): nothing here holds a key or a URL. */
 import { classifyTx } from './ledger.js';
+const RETRY_EPOCH = 1;
 const SIG = /^[1-9A-HJ-NP-Za-km-z]{60,100}$/, ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 export const emptyState = () => ({ newest: null, before: null, done: false, failed: {}, status: 'new', err: null, txCount: 0, eventCount: 0, updatedAt: 0 });
 
@@ -44,6 +45,8 @@ export function createLedgerSync({ store, rpc, now = Date.now, pageSize = 100, m
     try {
       const prior = await store.getState(wallet);
       const s = { ...emptyState(), ...(prior || {}) }; s.err = null; let budget = maxTxPerRun;
+      /* retry epoch: signatures that ran out of attempts under an old provider limitation (version-1 transactions) get maxRetries more attempts, once per epoch. Their records and counters are kept, never deleted. */
+      if (prior && Object.keys(s.failed || {}).length && (s.epoch || 0) < RETRY_EPOCH) { s.extra = (s.extra || 0) + maxRetries; s.epoch = RETRY_EPOCH; }
       /* r283 track-from-start: the first time a wallet is seen, its newest signature becomes the starting line and nothing older is ever read.
        * Only activity after that line is indexed (new trades from any app). Older holdings stay "holding, cost unknown". */
       if (trackFromStart && !prior) {
@@ -72,7 +75,7 @@ export function createLedgerSync({ store, rpc, now = Date.now, pageSize = 100, m
         }
       }
       /* 2. retry failures */
-      const retry = Object.keys(s.failed).filter(k => s.failed[k] < maxRetries); if (retry.length) { budget -= retry.length; await ingest(wallet, retry, s); }
+      const retry = Object.keys(s.failed).filter(k => s.failed[k] < maxRetries + (s.extra || 0)); if (retry.length) { budget -= retry.length; await ingest(wallet, retry, s); }
       /* 3. backfill backward */
       while (!s.done && budget > 0) {
         const page = await rpc.signatures(wallet, { before: s.before, limit: pageSize });
@@ -81,7 +84,7 @@ export function createLedgerSync({ store, rpc, now = Date.now, pageSize = 100, m
         const sigs = page.filter(x => !x.err).map(x => x.signature); budget -= sigs.length; await ingest(wallet, sigs, s);
         s.before = page[page.length - 1].signature; s.updatedAt = now(); await store.saveState(wallet, s);   /* checkpoint every page: an interrupted run resumes here */
       }
-      const stuck = Object.keys(s.failed).filter(k => s.failed[k] >= maxRetries).length;
+      const stuck = Object.keys(s.failed).filter(k => s.failed[k] >= maxRetries + (s.extra || 0)).length;
       if (histMode) {   /* the original status ('tracking') is kept; the history has its own */
         s.hist.status = s.hist.done ? (stuck || Object.keys(s.failed).length ? 'complete-with-gaps' : 'complete') : 'partial'; s.stuck = stuck; s.updatedAt = now(); await store.saveState(wallet, s);
         return { wallet, status: s.hist.status, done: s.hist.done, txCount: s.txCount, eventCount: s.eventCount, pendingRetries: Object.keys(s.failed).length, history: true };
