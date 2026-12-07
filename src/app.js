@@ -217,7 +217,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   /* r225 trading ledger: reads stored events; the historical sync only runs when LEDGER_RPC_URL (server-side, https) is set. Off by default. */
   const ledgerStore = (ledgerDb || db) ? createPgStore(ledgerDb || db) : null, ledgerQueue = new Set(); let ledgerSync = null, ledgerTimer = null, ledgerActive = 0;
   const ledgerRpcUrl = (cfg.ledgerRpcUrl || process.env.LEDGER_RPC_URL || '').trim();
-  let tokPnl = null; try { if (ledgerRpcUrl) { const stKey = (process.env.SOLANA_TRACKER_KEY || '').trim(); tokPnl = createTokPnl({ rpc: createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }), api: stKey ? { key: stKey, fetchImpl: viewFetchImpl } : null }); } } catch (e) { log('tok pnl disabled:', e.message); }
+  let tokPnl = null; try { if (ledgerRpcUrl) { const stKey = (process.env.SOLANA_TRACKER_KEY || '').trim(); tokPnl = createTokPnl({ rpc: createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }), api: stKey ? { key: stKey, fetchImpl: viewFetchImpl } : null, log }); } } catch (e) { log('tok pnl disabled:', e.message); }
   let ledgerRpc = null; const ledgerBackfill = process.env.LEDGER_BACKFILL === '1';
   if (ledgerStore && ledgerRpcUrl) { try { ledgerRpc = createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }); ledgerSync = createLedgerSync({ store: ledgerStore, rpc: ledgerRpc, trackFromStart: process.env.LEDGER_BACKFILL !== '1', log }); } catch (e) { log('ledger disabled:', e.message); } }
   const handler = createHttpHandler({

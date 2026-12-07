@@ -5,7 +5,7 @@
  * more), and token moves with no matching SOL move (transfers, other-token swaps) are counted in `xfer` and make exact=false (partial=true means older history was not read, so the totals are approximate).
  * Results are cached per mint+wallet; nothing is guessed or filled in. */
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-export function createTokPnl({ rpc, api = null, now = Date.now, maxSigs = 40, ttlMs = 30 * 60 * 1000, conc = 8, workers = 12, snapMs = 120000, snapPages = 3 } = {}) {
+export function createTokPnl({ rpc, api = null, now = Date.now, maxSigs = 40, ttlMs = 30 * 60 * 1000, conc = 8, workers = 12, snapMs = 120000, snapPages = 3, log = () => {} } = {}) {
   const cache = new Map(), inflight = new Map();
   /* Indexed profit data (Solana Tracker token-traders, one call = up to 200 holders). api = { key, fetchImpl, base }. The key stays server-side.
    * A snapshot per mint is kept for snapMs; holders missing from a complete snapshot have no buys on record (none:true). If the API fails or
@@ -17,7 +17,7 @@ export function createTokPnl({ rpc, api = null, now = Date.now, maxSigs = 40, tt
     for (let pg = 0; pg < snapPages; pg++) {
       const u = (api.base || 'https://data.solanatracker.io') + '/v2/pnl/tokens/' + mint + '/traders?sort=holding&direction=desc&limit=200&excludeZeroBuys=false&excludeArbitrage=false' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
       const r = await api.fetchImpl(u, { headers: { 'x-api-key': api.key, accept: 'application/json' } });
-      if (!r || !r.ok) { const e = new Error('api ' + (r && r.status)); e.status = r && r.status; throw e; }
+      if (!r || !r.ok) { let b = ''; try { b = String(await r.text()).slice(0, 160).replace(/\s+/g, ' '); } catch {} const e = new Error('api ' + (r && r.status) + ' ' + b); e.status = r && r.status; throw e; }
       const j = await r.json();
       for (const t of (j && j.traders) || []) {
         if (!t || !B58.test(String(t.wallet || ''))) continue;
@@ -33,7 +33,7 @@ export function createTokPnl({ rpc, api = null, now = Date.now, maxSigs = 40, tt
   }
   function snapFor(mint) {
     const c = snaps.get(mint); if (c && now() - c.t < snapMs) return c;
-    if (!snapJobs.has(mint)) snapJobs.set(mint, loadSnap(mint).then(v => { snaps.set(mint, v); if (snaps.size > 60) snaps.delete(snaps.keys().next().value); }, e => { apiDownUntil = now() + (e && e.status === 429 ? 60000 : 20000); }).finally(() => snapJobs.delete(mint)));
+    if (!snapJobs.has(mint)) snapJobs.set(mint, loadSnap(mint).then(v => { snaps.set(mint, v); if (snaps.size > 60) snaps.delete(snaps.keys().next().value); }, e => { apiDownUntil = now() + (e && e.status === 429 ? 60000 : 20000); try { log('tok pnl api failed:', e && e.message); } catch {} }).finally(() => snapJobs.delete(mint)));
     return null;
   }
   const big = x => { try { return BigInt(x); } catch { return 0n; } };
