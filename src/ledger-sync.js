@@ -42,9 +42,7 @@ export function createLedgerSync({ store, rpc, now = Date.now, pageSize = 100, m
     if (running.has(wallet)) return { skipped: true };
     running.add(wallet);
     try {
-      const prior0 = await store.getState(wallet);
-      /* full-history mode: a wallet first seen while the server was in track-from-start mode is re-indexed from the beginning (events are stored by id, so nothing doubles) */
-      const prior = !trackFromStart && prior0 && prior0.mode === 'from-start' ? null : prior0;
+      const prior = await store.getState(wallet);
       const s = { ...emptyState(), ...(prior || {}) }; s.err = null; let budget = maxTxPerRun;
       /* r283 track-from-start: the first time a wallet is seen, its newest signature becomes the starting line and nothing older is ever read.
        * Only activity after that line is indexed (new trades from any app). Older holdings stay "holding, cost unknown". */
