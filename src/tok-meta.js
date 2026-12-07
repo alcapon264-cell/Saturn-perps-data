@@ -58,7 +58,7 @@ export function parseMetaplex(buf, mint) {
   } catch { return null; }
 }
 
-export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, tok = () => null, rpcUrl = '', onMiss = null, okTtl = 6 * 3600e3, badTtl = 3 * 60e3, partTtl = 90e3, errTtl = 30e3, cap = 20000, perCall = 16, conc = 6 } = {}) {
+export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, tok = () => null, rpcUrl = '', onMiss = null, okTtl = 6 * 3600e3, badTtl = 3 * 60e3, partTtl = 90e3, errTtl = 30e3, cap = 20000, perCall = 16, conc = 6, wait = 2500 } = {}) {
   const C = new Map();   /* mint -> { at, ttl, v:{name,symbol,image,description}|null } */
   const inflight = new Map();
   const rpc = /^https:\/\/[^\s]+$/.test(String(rpcUrl || '')) ? String(rpcUrl) : PUBLIC_RPC;
@@ -160,7 +160,9 @@ export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, to
     for (const m of list) { const c = C.get(m);
       if (fresh(c, t)) { if (c.v) out[m] = c.v; continue; }
       if (started >= perCall && !inflight.has(m)) continue; started++; jobs.push(get(m).then(v => { if (v) out[m] = v; })); }
-    await Promise.all(jobs); return { meta: out, pending: list.filter(m => !(m in out) && !(fresh(C.get(m), now()) && !C.get(m).v)).length };
+    /* answer within `wait` ms with what is known; lookups that are still running keep going in the background and fill the cache for the next ask */
+    if (jobs.length) await Promise.race([Promise.all(jobs), new Promise(r => { const h = setTimeout(r, wait); if (h && h.unref) h.unref(); })]);
+    const snap = { ...out}; return { meta: snap, pending: list.filter(m => !(m in snap) && !(fresh(C.get(m), now()) && !C.get(m).v)).length };
   }
   return Object.freeze({ resolve, _C: C });
 }
