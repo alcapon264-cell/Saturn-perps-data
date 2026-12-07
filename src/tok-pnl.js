@@ -14,7 +14,8 @@ export function createTokPnl({ rpc, now = Date.now, maxSigs = 30, ttlMs = 30 * 6
     let bal = 0n; for (const v of (ta && ta.value) || []) { const a = v.account && v.account.data && v.account.data.parsed && v.account.data.parsed.info && v.account.data.parsed.info.tokenAmount; if (a) bal += big(a.amount); }
     if (!accts.length) return { w, ok: true, bal: '0', buySol: 0, sellSol: 0, buys: 0, sells: 0, xfer: 0, partial: false, exact: true, empty: true };
     const seen = new Set(); let sigs = [], partial = false;
-    for (const a of accts) { const r = await rpc.signatures(a, { limit: maxSigs }); for (const s of r || []) { if (!s.err && !seen.has(s.signature)) { seen.add(s.signature); sigs.push(s); } } if ((r || []).length >= maxSigs) partial = true; }
+    const sr = await Promise.all(accts.map(a => rpc.signatures(a, { limit: maxSigs })));   /* all of the holder's token accounts at once */
+    for (const r of sr) { for (const s of r || []) { if (!s.err && !seen.has(s.signature)) { seen.add(s.signature); sigs.push(s); } } if ((r || []).length >= maxSigs) partial = true; }
     sigs.sort((x, y) => (y.blockTime || 0) - (x.blockTime || 0)); if (sigs.length > maxSigs) { sigs = sigs.slice(0, maxSigs); partial = true; }
     let buySol = 0, sellSol = 0, buys = 0, sells = 0, xfer = 0;
     const parse = (tx) => {
@@ -27,8 +28,8 @@ export function createTokPnl({ rpc, now = Date.now, maxSigs = 30, ttlMs = 30 * 6
       const fee = idx === 0 ? Number(tx.meta.fee || 0) : 0, dSol = (Number((tx.meta.postBalances || [])[idx] || 0) - Number((tx.meta.preBalances || [])[idx] || 0) + fee) / 1e9 + Number(wsum(tx.meta.postTokenBalances) - wsum(tx.meta.preTokenBalances)) / 1e9;
       if (dTok > 0n && dSol < -0.0005) { buySol += -dSol; buys++; } else if (dTok < 0n && dSol > 0.0005) { sellSol += dSol; sells++; } else xfer++;
     };
-    for (let i = 0; i < sigs.length; i += 8) {
-      const got = await Promise.all(sigs.slice(i, i + 8).map(s => rpc.tx(s.signature).catch(() => { partial = true; return null; })));
+    for (let i = 0; i < sigs.length; i += 15) {
+      const got = await Promise.all(sigs.slice(i, i + 15).map(s => rpc.tx(s.signature).catch(() => { partial = true; return null; })));
       got.forEach(parse);
     }
     return { w, ok: true, bal: bal.toString(), buySol: +buySol.toFixed(6), sellSol: +sellSol.toFixed(6), buys, sells, xfer, partial, exact: xfer === 0 };
