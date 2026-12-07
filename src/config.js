@@ -74,7 +74,6 @@ export const VIEW_MARKET_TABLE = Object.freeze({
   INJ:     Object.freeze({ name: 'Injective', dex: '', venueCoins: ['INJ'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
   SEI:     Object.freeze({ name: 'Sei', dex: '', venueCoins: ['SEI'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
   /* r185 more markets (same rules: listed only while Hyperliquid lists the exact coin and CoinGecko confirms the symbol) */
-  TON:     Object.freeze({ name: 'Toncoin', dex: '', venueCoins: ['TON'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
   ATOM:    Object.freeze({ name: 'Cosmos', dex: '', venueCoins: ['ATOM'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
   FIL:     Object.freeze({ name: 'Filecoin', dex: '', venueCoins: ['FIL'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
   ETC:     Object.freeze({ name: 'Ethereum Classic', dex: '', venueCoins: ['ETC'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
@@ -85,7 +84,6 @@ export const VIEW_MARKET_TABLE = Object.freeze({
   CRV:     Object.freeze({ name: 'Curve', dex: '', venueCoins: ['CRV'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
   TAO:     Object.freeze({ name: 'Bittensor', dex: '', venueCoins: ['TAO'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
   STX:     Object.freeze({ name: 'Stacks', dex: '', venueCoins: ['STX'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
-  MKR:     Object.freeze({ name: 'Maker', dex: '', venueCoins: ['MKR'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
   JTO:     Object.freeze({ name: 'Jito', dex: '', venueCoins: ['JTO'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
   PYTH:    Object.freeze({ name: 'Pyth Network', dex: '', venueCoins: ['PYTH'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),
   EIGEN:   Object.freeze({ name: 'EigenLayer', dex: '', venueCoins: ['EIGEN'], check: 'oracle', category: 'major', range: [0.000001, 10000000] }),

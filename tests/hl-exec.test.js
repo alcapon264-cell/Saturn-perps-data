@@ -77,7 +77,7 @@ test('production switches (r130: code switch approved ON): real money needs HL_E
   assert.equal(c.hl.requested, true); assert.equal(c.hl.enabled, true);
   assert.deepEqual(c.hl.verifiedMarkets.slice(0, 2), ['HYPE', 'ZEC'], 'listed markets first (SOL / unknown dropped)');
   assert.ok(!c.hl.verifiedMarkets.includes('SOL') && !c.hl.verifiedMarkets.includes('NOPE'));
-  assert.ok(c.hl.verifiedMarkets.includes('TON') && c.hl.verifiedMarkets.includes('EIGEN'), 'r185 approved markets are always active');
+  assert.ok(c.hl.verifiedMarkets.includes('ATOM') && c.hl.verifiedMarkets.includes('EIGEN'), 'r185 approved markets are always active');
   assert.equal(hlConfig({}).maxOrderUsd, 50); assert.equal(hlConfig({ HL_MAX_ORDER_USD: '999999999' }).maxOrderUsd, 50, 'out-of-range limit ignored');
 });
 
