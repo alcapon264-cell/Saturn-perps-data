@@ -62,7 +62,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     rows.sort((a, b) => b.value - a.value); rows.forEach((x, i) => { x.rank = i + 1; });
     return { rows };
   }
-  /* Small token icons for the top 10 only: each trader's three most profitable positions (wallet positions endpoint). Filled in the background, kept 15 min. */
+  /* Small token icons for the top 20 only: each trader's three most profitable positions (wallet positions endpoint). Filled in the background, kept 15 min. */
   const tokC = new Map(), tokJ = new Set();
   async function loadTokens(w) {
     const r = await ext.fetchImpl((ext.base || 'https://data.solanatracker.io') + '/v2/pnl/wallets/' + w + '/positions?sort=realized&direction=desc&limit=3', { headers: { 'x-api-key': ext.key, accept: 'application/json' } });
@@ -78,14 +78,30 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     }
     return out;
   }
+  /* One at a time (the plan allows about 3 requests a second), 429 retried after a pause; top 20 only, kept 24 h to save credits. */
+  const tokQ = []; let tokRun = false;
+  async function tokPump() {
+    if (tokRun) return; tokRun = true;
+    try {
+      while (tokQ.length) {
+        const w = tokQ.shift(); let ok = false;
+        for (let a = 0; a < 3 && !ok; a++) {
+          try { const list = await loadTokens(w); tokC.set(w, { t: now(), list }); ok = true; }
+          catch (e) { if (!/429/.test(String(e && e.message))) { tokC.set(w, { t: now() - 86400000 + 600000, list: [] }); break; } await new Promise(r => setTimeout(r, 1200 * (a + 1))); }
+        }
+        tokJ.delete(w);
+        await new Promise(r => setTimeout(r, 380));
+      }
+    } finally { tokRun = false; }
+  }
   function wantTokens(rows) {
     if (!ext || !ext.key) return;
-    for (const r of rows.slice(0, 10)) {
-      const c = tokC.get(r.wallet); if ((c && now() - c.t < 900000) || tokJ.has(r.wallet)) continue;
-      tokJ.add(r.wallet);
-      loadTokens(r.wallet).then(list => { tokC.set(r.wallet, { t: now(), list }); }, e => { tokC.set(r.wallet, { t: now() - 600000, list: [] }); log('champions tokens failed', String(e && e.message || e).slice(0, 100)); }).finally(() => tokJ.delete(r.wallet));
+    for (const r of rows.slice(0, 20)) {
+      const c = tokC.get(r.wallet); if ((c && now() - c.t < 86400000) || tokJ.has(r.wallet)) continue;
+      tokJ.add(r.wallet); tokQ.push(r.wallet);
     }
     if (tokC.size > 300) tokC.delete(tokC.keys().next().value);
+    tokPump().catch(() => {});
   }
   const withTokens = rows => rows.map(r => { const c = tokC.get(r.wallet); return c && c.list.length ? { ...r, tokens: c.list } : r; });
   async function streaks() {
