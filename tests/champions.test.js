@@ -80,7 +80,7 @@ test('champions: market leaderboard rows (profitable only, identity fields), pro
   const { createChampions } = await import('../src/champions.js');
   const A = '4rXYhaQnKaVxLq3Z7JmWc8Rk9pVd5sTgUy2Nb1FeQnpB', B = '8Mt6hbQnKaVxLq3Z7JmWc8Rk9pVd5sTgUy2Nb1FeXB4s', C = 'Gef3hbQnKaVxLq3Z7JmWc8Rk9pVd5sTgUy2Nb1Fe2jNm';
   let url = '', hdr = null;
-  const fetchImpl = async (u, o) => { url = u; hdr = o.headers; return { ok: true, status: 200, json: async () => ({ traders: [
+  const fetchImpl = async (u, o) => { if (u.includes('leaderboard')) { url = u; hdr = o.headers; } return { ok: true, status: 200, json: async () => ({ traders: [
     { wallet: A, period: { realized: 5000 }, winRate: 0.7, counts: { trades: 40 }, identity: { name: 'Alpha', twitter: '@alpha', avatar: 'https://x.test/a.png' } },
     { wallet: B, period: { realized: -20 } }, { wallet: C, period: { realized: 900 }, winRate: 55 }] }) }; };
   const db = { query: async () => ({ rows: [] }) }, ledgerStore = { events: async () => [] };
@@ -89,4 +89,15 @@ test('champions: market leaderboard rows (profitable only, identity fields), pro
   assert.equal(code, 200); assert.equal(body.rows.length, 2);
   assert.equal(body.rows[0].wallet, A); assert.equal(body.rows[0].name, 'Alpha'); assert.equal(body.rows[0].handle, 'alpha'); assert.equal(body.rows[0].winRate, 70); assert.equal(body.rows[1].winRate, 55);
   assert.ok(url.includes('days=7') && !url.includes('secret')); assert.equal(hdr['x-api-key'], 'secret');
+});
+
+test('champions: top traders get up to three token icons from their positions (filled in the background)', async () => {
+  const { createChampions } = await import('../src/champions.js');
+  const A = '4rXYhaQnKaVxLq3Z7JmWc8Rk9pVd5sTgUy2Nb1FeQnpB', M = 'So11111111111111111111111111111111111111112';
+  const fetchImpl = async (u) => ({ ok: true, status: 200, json: async () => u.includes('/positions') ? { positions: [{ token: M, meta: { symbol: 'WSOL', image: 'https://x.test/s.png' } }, { token: 'bad', meta: {} }] } : { traders: [{ wallet: A, period: { realized: 10 } }] } });
+  const ch = createChampions({ db: { query: async () => ({ rows: [] }) }, ledgerStore: { events: async () => [] }, solUsd: () => 100, api: { key: 'k', fetchImpl } });
+  const q = () => new URLSearchParams('kind=traders&period=30d&limit=10');
+  const [, b1] = await ch.api(q()); assert.equal(b1.rows[0].tokens, undefined);
+  await new Promise(r => setTimeout(r, 30));
+  const [, b2] = await ch.api(q()); assert.deepEqual(b2.rows[0].tokens, [{ mint: M, symbol: 'WSOL', image: 'https://x.test/s.png' }]);
 });

@@ -62,6 +62,32 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     rows.sort((a, b) => b.value - a.value); rows.forEach((x, i) => { x.rank = i + 1; });
     return { rows };
   }
+  /* Small token icons for the top 10 only: each trader's three most profitable positions (wallet positions endpoint). Filled in the background, kept 15 min. */
+  const tokC = new Map(), tokJ = new Set();
+  async function loadTokens(w) {
+    const r = await ext.fetchImpl((ext.base || 'https://data.solanatracker.io') + '/v2/pnl/wallets/' + w + '/positions?sort=realized&direction=desc&limit=3', { headers: { 'x-api-key': ext.key, accept: 'application/json' } });
+    if (!r || !r.ok) throw new Error('positions ' + (r && r.status));
+    const j = await r.json(), list = (j && (j.positions || j.tokens || j.data)) || (Array.isArray(j) ? j : []);
+    if (list[0]) { try { log('champions positions sample keys:', Object.keys(list[0]).join(',').slice(0, 160), '| meta:', Object.keys(list[0].meta || {}).join(',').slice(0, 120)); } catch {} }
+    const out = [];
+    for (const x of list) {
+      const m = x.meta || {}, mint = x.token && typeof x.token === 'object' ? (x.token.mint || x.token.address) : x.token;
+      if (!ADDR.test(String(mint || ''))) continue;
+      const img = m.image || m.logo || (x.token && x.token.image) || '';
+      out.push({ mint, symbol: String(m.symbol || (x.token && x.token.symbol) || '').slice(0, 12), image: /^https:\/\//.test(String(img)) ? String(img) : '' });
+    }
+    return out;
+  }
+  function wantTokens(rows) {
+    if (!ext || !ext.key) return;
+    for (const r of rows.slice(0, 10)) {
+      const c = tokC.get(r.wallet); if ((c && now() - c.t < 900000) || tokJ.has(r.wallet)) continue;
+      tokJ.add(r.wallet);
+      loadTokens(r.wallet).then(list => { tokC.set(r.wallet, { t: now(), list }); }, e => { tokC.set(r.wallet, { t: now() - 600000, list: [] }); log('champions tokens failed', String(e && e.message || e).slice(0, 100)); }).finally(() => tokJ.delete(r.wallet));
+    }
+    if (tokC.size > 300) tokC.delete(tokC.keys().next().value);
+  }
+  const withTokens = rows => rows.map(r => { const c = tokC.get(r.wallet); return c && c.list.length ? { ...r, tokens: c.list } : r; });
   async function streaks() {
     const r = await db.query('SELECT wallet, day FROM champ_checkins WHERE day >= $1', [dayOf(now() - 400 * DAY)]);
     const m = new Map(); for (const x of r.rows) { if (!m.has(x.wallet)) m.set(x.wallet, new Set()); m.get(x.wallet).add(x.day); }
@@ -79,7 +105,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     let r; try { r = await cached(kind + '|' + (kind === 'traders' ? period : '-'), async () => { if (kind === 'streaks') return streaks(); if (ext && ext.key) { try { const m = await market(period); if (m.rows.length) { try { const own = await traders(period); const mine = new Map((own.rows || []).map(x => [x.wallet, x])); m.rows.forEach(x => { if (mine.has(x.wallet)) x.saturn = true; }); m.own = mine; } catch {} return m; } } catch (e) { log('champions market failed', String(e && e.message || e).slice(0, 160)); } } return traders(period); }); } catch (e) { log('champions failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
     if (r.error) return [503, { ok: false, error: r.error }];
     let mine = ADDR.test(w) ? r.rows.find(x => x.wallet === w) : null; if (!mine && r.own && r.own.has(w)) { const ov = r.own.get(w).value; mine = { rank: r.rows.filter(x => x.value > ov).length + 1, value: ov, projected: true }; }
-    return [200, { ok: true, kind, period: kind === 'traders' ? period : null, rows: r.rows.slice(0, limit), me: mine ? (mine.projected ? { rank: mine.rank, value: mine.value, projected: true } : { rank: mine.rank, value: mine.value }) : null, total: r.rows.length, at: now() }];
+    return [200, { ok: true, kind, period: kind === 'traders' ? period : null, rows: (kind === 'traders' ? (wantTokens(r.rows.slice(0, limit)), withTokens(r.rows.slice(0, limit))) : r.rows.slice(0, limit)), me: mine ? (mine.projected ? { rank: mine.rank, value: mine.value, projected: true } : { rank: mine.rank, value: mine.value }) : null, total: r.rows.length, at: now() }];
   }
   /* POST body {wallet, day, sig(base58, or base64 when enc='b64')}: sig = ed25519 over checkinMessage(wallet, day) by that wallet. day must be today or yesterday (UTC). */
   async function checkin(b) {
