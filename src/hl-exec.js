@@ -62,13 +62,13 @@ export function hlConfig(env) {
 export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl = globalThis.fetch, metrics, log = () => {}, api = HL_API }) {
   const C = cfg.hl;
   /* ---------- Hyperliquid info (read-only) ---------- */
-  async function info(body, ms = 8000) {
+  async function info(body, ms = 15000) {
     if (limiter('hl|upstream', C.upstreamPerMin)) throw refuse(503, 'upstream_busy', 'Saturn is at its Hyperliquid request budget. Try again in a minute.');
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
     try {
       /* r193: Hyperliquid answers Render's shared IP with 429 now and then: one short retry before giving up */
       for (let i = 0; ; i++) { const r = await fetchImpl(api + '/info', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ac.signal });
-        if (r.status === 429 && i === 0) { await new Promise(res => setTimeout(res, 700)); continue; }
+        if (r.status === 429 && i < 3) { await new Promise(res => setTimeout(res, 600 * (i + 1) + Math.floor(Math.random() * 500))); continue; }
         if (!r.ok) throw new Error('http_' + r.status); return await r.json(); } }
     finally { clearTimeout(t) }
   }
@@ -336,7 +336,7 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
   async function balance(user, market) {
     return cached('bal|' + user + '|' + market, 4000, async () => {
       const mk = market ? (await markets()).find(m => m.market === market) : null;
-      const [mode, main, xyz, spot, oo, oox, w, fund] = await Promise.all([info({ type: 'userAbstraction', user }).catch(() => null), info({ type: 'clearinghouseState', user }), info({ type: 'clearinghouseState', user, dex: 'xyz' }),
+      const [mode, main, xyz, spot, oo, oox, w, fund] = await Promise.all([info({ type: 'userAbstraction', user }).catch(() => null), info({ type: 'clearinghouseState', user }), info({ type: 'clearinghouseState', user, dex: 'xyz' }).catch(e => (mk && mk.dex === 'xyz') ? Promise.reject(e) : null),
         info({ type: 'spotClearinghouseState', user }).catch(() => null), info({ type: 'frontendOpenOrders', user }).catch(() => []), info({ type: 'frontendOpenOrders', user, dex: 'xyz' }).catch(() => []),
         walletArb(user).catch(() => null), reconcile(user)]);
       const n = v => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
