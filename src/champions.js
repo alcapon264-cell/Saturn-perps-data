@@ -57,14 +57,14 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     let r; for (let a = 0; a < 4; a++) { r = await ext.fetchImpl(u, { headers: { 'x-api-key': ext.key, accept: 'application/json' } }); if (!r || r.status !== 429) break; await new Promise(z => setTimeout(z, 1500 * (a + 1))); }
     if (!r || !r.ok) { let b = ''; try { b = String(await r.text()).slice(0, 140).replace(/\s+/g, ' '); } catch {} throw new Error('leaderboard ' + (r && r.status) + ' ' + b); }
     const j = await r.json(), list = (j && j.traders) || [];
-    if (list[0]) { try { log('champions api sample keys:', Object.keys(list[0]).join(',').slice(0, 200)); } catch {} }
+    if (list[0]) { try { log('champions api sample keys:', Object.keys(list[0]).join(',').slice(0, 200), '| tokens:', JSON.stringify(list[0].tokens).slice(0, 120), '| counts:', JSON.stringify(list[0].counts).slice(0, 120)); } catch {} }
     const rows = [];
     for (const t of list) {
       const w = t && t.wallet; if (!ADDR.test(String(w || ''))) continue;
       const v = Number((t.period && t.period.realized) != null ? t.period.realized : (t.ending && t.ending.pnl && t.ending.pnl.realized)); if (!(v > 0)) continue;
       const wr = Number(t.winRate != null ? t.winRate : (t.period && t.period.days && t.period.days.winRate)), id = t.identity || {};
       const row = { wallet: w, value: +v.toFixed(2), trades: Number(t.counts && t.counts.trades) || undefined };
-      { const tk = t.tokens, tc = Array.isArray(tk) ? tk.length : (typeof tk === 'number' ? tk : (tk && typeof tk === 'object' ? Number(tk.total != null ? tk.total : (tk.count != null ? tk.count : tk.traded)) : Number(t.counts && t.counts.tokens))); if (Number.isFinite(tc) && tc > 0) row.tokenCount = Math.round(tc); }
+      { const tk = t.tokens, nums = o => o && typeof o === 'object' ? Object.values(o).map(Number).filter(Number.isFinite) : [], tc = Array.isArray(tk) ? tk.length : (typeof tk === 'number' ? tk : (tk && typeof tk === 'object' ? Number(tk.total != null ? tk.total : (tk.count != null ? tk.count : (tk.traded != null ? tk.traded : Math.max(0, ...nums(tk))))) : Number(t.counts && (t.counts.tokens != null ? t.counts.tokens : t.counts.tokensTraded)))); if (Number.isFinite(tc) && tc > 0) row.tokenCount = Math.round(tc); }
       if (Number.isFinite(wr)) row.winRate = Math.round(wr <= 1 ? wr * 100 : wr);
       if (id.name) row.name = String(id.name).slice(0, 40);
       if (id.twitter) row.handle = String(id.twitter).replace(/^@/, '').slice(0, 30);
@@ -81,7 +81,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     if (!r || !r.ok) throw new Error('positions ' + (r && r.status));
     const j = await r.json(), list = (j && (j.positions || j.tokens || j.data)) || (Array.isArray(j) ? j : []);
     if (list[0]) { try { log('champions positions sample keys:', Object.keys(list[0]).join(',').slice(0, 160), '| meta:', Object.keys(list[0].meta || {}).join(',').slice(0, 120)); } catch {} }
-    const out = [];
+    const out = []; const tot = Number(j && (j.total != null ? j.total : (j.count != null ? j.count : (j.pagination && j.pagination.total != null ? j.pagination.total : (j.meta && j.meta.total))))); if (Number.isFinite(tot) && tot > 0) out.total = Math.round(tot);
     for (const x of list) {
       const m = x.meta || {}, mint = x.token && typeof x.token === 'object' ? (x.token.mint || x.token.address) : x.token;
       if (!ADDR.test(String(mint || ''))) continue;
@@ -99,7 +99,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
       while (tokQ.length) {
         const w = tokQ.shift(); let ok = false;
         for (let a = 0; a < 3 && !ok; a++) {
-          try { const list = await loadTokens(w); tokC.set(w, { t: now(), list }); ok = true; }
+          try { const list = await loadTokens(w); tokC.set(w, { t: now(), list, total: list.total }); ok = true; }
           catch (e) { if (!/429/.test(String(e && e.message))) { tokC.set(w, { t: now() - TOK_TTL + 600000, list: [] }); break; } await new Promise(r => setTimeout(r, 1200 * (a + 1))); }
         }
         tokJ.delete(w);
@@ -151,7 +151,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     pfPump();
   }
   const withPf = r => { const c = pfC.get(r.wallet), v = c && c.v; if (!v) return r; const o = { ...r }; if (!o.name && v.name) o.name = v.name; if (!o.avatar && v.avatar) o.avatar = v.avatar; return o; };
-  const withTokens = rows => rows.map(r => { const c = tokC.get(r.wallet); const x = withPf(r); return c && c.list.length ? { ...x, tokens: c.list } : x; });
+  const withTokens = rows => rows.map(r => { const c = tokC.get(r.wallet); const x = withPf(r); return c && c.list.length ? { ...x, tokens: c.list, ...(x.tokenCount == null && c.total ? { tokenCount: c.total } : {}) } : x; });
   async function streaks() {
     const r = await db.query('SELECT wallet, day FROM champ_checkins WHERE day >= $1', [dayOf(now() - 400 * DAY)]);
     const m = new Map(); for (const x of r.rows) { if (!m.has(x.wallet)) m.set(x.wallet, new Set()); m.get(x.wallet).add(x.day); }
