@@ -364,6 +364,6 @@ export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = global
     return { observations: o.rows.length, rejects: r.rows.length };
   }
 
-  return Object.freeze({ enabled, KEYS, coreLogoUrl, store, readStore, recorder, engine, startLeader, stopLeader, tick, retention, marketsView, venueCandles, visibleKeys, isViewMarket, logo, readContexts, crossCheck, quality, Q, BUNDLED,
+  return Object.freeze({ enabled, KEYS, coreLogoUrl, store, readStore, recorder, engine, startLeader, stopLeader, tick, retention, marketsView, venueCandles, venueStats24h, visibleKeys, isViewMarket, logo, readContexts, crossCheck, quality, Q, BUNDLED,
     get inFlight() { return Object.values(recorder._S).some(s => s.inFlight) || !!midsInflight; } });
 }

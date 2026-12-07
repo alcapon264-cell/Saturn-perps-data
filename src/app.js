@@ -154,6 +154,11 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
           if (ref && ref.price > 0) v = { open: ref.price, high: null, low: null, last: last.price, changePct: +((last.price - ref.price) / ref.price * 100).toFixed(4), hours: null, from: Math.floor(ref.t / 1000), basis: 'saturn_observation_24h' };
         }
       }
+      /* fallback: the same venue's own 24 h hourly candles (Hyperliquid) when Saturn's history is empty (new database) and Pyth is unreachable */
+      if (!v) {
+        const last = await readStore.lastObservation(m);
+        if (last && now() - last.t <= cfg.downSec * 1000) v = await view.venueStats24h(m, m, last.price).catch(() => null);
+      }
     } catch { v = null; }
     statsCache.set(m, { at: now(), v }); return v;
   }
