@@ -53,6 +53,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
       const v = Number((t.period && t.period.realized) != null ? t.period.realized : (t.ending && t.ending.pnl && t.ending.pnl.realized)); if (!(v > 0)) continue;
       const wr = Number(t.winRate != null ? t.winRate : (t.period && t.period.days && t.period.days.winRate)), id = t.identity || {};
       const row = { wallet: w, value: +v.toFixed(2), trades: Number(t.counts && t.counts.trades) || undefined };
+      { const tk = t.tokens, tc = Array.isArray(tk) ? tk.length : (typeof tk === 'number' ? tk : (tk && typeof tk === 'object' ? Number(tk.total != null ? tk.total : (tk.count != null ? tk.count : tk.traded)) : Number(t.counts && t.counts.tokens))); if (Number.isFinite(tc) && tc > 0) row.tokenCount = Math.round(tc); }
       if (Number.isFinite(wr)) row.winRate = Math.round(wr <= 1 ? wr * 100 : wr);
       if (id.name) row.name = String(id.name).slice(0, 40);
       if (id.twitter) row.handle = String(id.twitter).replace(/^@/, '').slice(0, 30);
