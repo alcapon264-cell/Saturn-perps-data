@@ -48,7 +48,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
   }
   async function api(q) {
     const kind = String(q.get('kind') || 'traders'), period = String(q.get('period') || 'all'), w = String(q.get('w') || '');
-    const limit = Math.max(1, Math.min(100, parseInt(q.get('limit') || '50', 10) || 50));
+    const limit = Math.max(1, Math.min(200, parseInt(q.get('limit') || '50', 10) || 50));
     if (kind === 'creators') return [501, { ok: false, error: 'not_available' }];
     if (kind !== 'traders' && kind !== 'streaks') return [400, { ok: false, error: 'bad_kind' }];
     if (kind === 'traders' && !(period in WIN)) return [400, { ok: false, error: 'bad_period' }];
