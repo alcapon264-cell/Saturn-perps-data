@@ -113,13 +113,29 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     rows.sort((a, b) => b.value - a.value || (a.wallet < b.wallet ? -1 : 1)); rows.forEach((x, i) => { x.rank = i + 1; });
     return { rows };
   }
+  /* Perps: Hyperliquid's public leaderboard (every perps trader, profit per window). Cached 5 min; top 200 profitable accounts. */
+  const HLW = { '24h': 'day', '7d': 'week', '30d': 'month', all: 'allTime' };
+  async function perpsMarket(period) {
+    const f = ext && ext.fetchImpl; if (!f) return { error: 'unavailable' };
+    const r = await f((ext.hlStats || 'https://stats-data.hyperliquid.xyz/Mainnet/leaderboard'), { headers: { accept: 'application/json' } });
+    if (!r.ok) { try { log('champions perps leaderboard http', r.status); } catch {} return { error: 'unavailable' }; }
+    const j = await r.json(), list = (j && j.leaderboardRows) || [], key = HLW[period], rows = [];
+    for (const t of list) {
+      const a = String((t && t.ethAddress) || ''); if (!/^0x[0-9a-fA-F]{40}$/.test(a)) continue;
+      const wp = Array.isArray(t.windowPerformances) ? t.windowPerformances.find(x => x && x[0] === key) : null, v = Number(wp && wp[1] && wp[1].pnl);
+      if (!(v > 0)) continue;
+      const row = { wallet: a, value: +v.toFixed(2) }; if (t.displayName) row.name = String(t.displayName).slice(0, 40); rows.push(row);
+    }
+    rows.sort((x, y) => y.value - x.value); const top = rows.slice(0, 200); top.forEach((x, i) => { x.rank = i + 1; });
+    return { rows: top };
+  }
   async function api(q) {
     const kind = String(q.get('kind') || 'traders'), period = String(q.get('period') || 'all'), w = String(q.get('w') || '');
     const limit = Math.max(1, Math.min(200, parseInt(q.get('limit') || '50', 10) || 50));
     if (kind === 'creators') return [501, { ok: false, error: 'not_available' }];
     if (kind !== 'traders' && kind !== 'perps' && kind !== 'streaks') return [400, { ok: false, error: 'bad_kind' }];
     if ((kind === 'traders' || kind === 'perps') && !(period in WIN)) return [400, { ok: false, error: 'bad_period' }];
-    let r; try { r = await cached(kind + '|' + (kind !== 'streaks' ? period : '-'), async () => { if (kind === 'streaks') return streaks(); if (kind === 'perps') return traders(period); if (ext && ext.key) { try { const m = await market(period); if (m.rows.length) { try { const own = await traders(period); const mine = new Map((own.rows || []).map(x => [x.wallet, x])); m.rows.forEach(x => { if (mine.has(x.wallet)) x.saturn = true; }); m.own = mine; } catch {} return m; } } catch (e) { log('champions market failed', String(e && e.message || e).slice(0, 160)); } } return traders(period); }); } catch (e) { log('champions failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
+    let r; try { r = await cached(kind + '|' + (kind !== 'streaks' ? period : '-'), async () => { if (kind === 'streaks') return streaks(); if (kind === 'perps') return perpsMarket(period); if (ext && ext.key) { try { const m = await market(period); if (m.rows.length) { try { const own = await traders(period); const mine = new Map((own.rows || []).map(x => [x.wallet, x])); m.rows.forEach(x => { if (mine.has(x.wallet)) x.saturn = true; }); m.own = mine; } catch {} return m; } } catch (e) { log('champions market failed', String(e && e.message || e).slice(0, 160)); } } return traders(period); }); } catch (e) { log('champions failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
     if (r.error) return [503, { ok: false, error: r.error }];
     let mine = ADDR.test(w) ? r.rows.find(x => x.wallet === w) : null; if (!mine && r.own && r.own.has(w)) { const ov = r.own.get(w).value; mine = { rank: r.rows.filter(x => x.value > ov).length + 1, value: ov, projected: true }; }
     return [200, { ok: true, kind, period: kind !== 'streaks' ? period : null, rows: (kind === 'traders' ? (wantTokens(r.rows.slice(0, limit)), withTokens(r.rows.slice(0, limit))) : r.rows.slice(0, limit)), me: mine ? (mine.projected ? { rank: mine.rank, value: mine.value, projected: true } : { rank: mine.rank, value: mine.value }) : null, total: r.rows.length, at: now() }];

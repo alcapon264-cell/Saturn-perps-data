@@ -101,3 +101,16 @@ test('champions: top traders get up to three token icons from their positions (f
   await new Promise(r => setTimeout(r, 30));
   const [, b2] = await ch.api(q()); assert.deepEqual(b2.rows[0].tokens, [{ mint: M, symbol: 'WSOL', image: 'https://x.test/s.png' }]);
 });
+
+test('perps tab ranks the Hyperliquid leaderboard by window profit', async () => {
+  const A = '0x' + 'a'.repeat(40), B = '0x' + 'b'.repeat(40);
+  const body = { leaderboardRows: [
+    { ethAddress: B, displayName: 'whale', windowPerformances: [['day', { pnl: '10.5' }], ['week', { pnl: '300' }], ['month', { pnl: '900' }], ['allTime', { pnl: '5000' }]] },
+    { ethAddress: A, windowPerformances: [['day', { pnl: '99' }], ['week', { pnl: '100' }], ['month', { pnl: '2000' }], ['allTime', { pnl: '3000' }]] },
+    { ethAddress: '0x' + 'c'.repeat(40), windowPerformances: [['day', { pnl: '-5' }]] } ] };
+  const ch = createChampions({ db: {}, ledgerStore: {}, solUsd: () => 1, api: { fetchImpl: async () => ({ ok: true, status: 200, json: async () => body }) } });
+  const [s, b] = await ch.api(new URLSearchParams({ kind: 'perps', period: '30d' }));
+  assert.equal(s, 200); assert.deepEqual(b.rows.map(x => [x.wallet, x.value, x.rank]), [[A, 2000, 1], [B, 900, 2]]); assert.equal(b.rows[1].name, 'whale');
+  const [, d] = await ch.api(new URLSearchParams({ kind: 'perps', period: '24h' }));
+  assert.deepEqual(d.rows.map(x => x.wallet), [A, B]);
+});
