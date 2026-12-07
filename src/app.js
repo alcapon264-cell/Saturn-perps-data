@@ -177,7 +177,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   const gwUpstream = createJupiterGateway({ fetchImpl, now, keyHeader: cfg.jupiterKeyHeader, key: cfg.jupiterKey, ...(jupiterBase ? { base: jupiterBase } : {}) });
   const gateway = cfg.gateway ? createGateway({ cfg, store, upstream: gwUpstream, limiter, now, metrics, getLivePrice: marketView }) : null;
   /* r128: Hyperliquid mainnet relay; its own module, its own table (migration 004). Never touches the Jupiter gateway or the recorder. */
-  const hlGateway = cfg.hl ? createHlGateway({ cfg, store, limiter, now, fetchImpl: hlFetchImpl || viewFetchImpl, metrics, log }) : null;
+  const hlGateway = cfg.hl ? createHlGateway({ cfg, store, limiter, now, fetchImpl: hlFetchImpl || viewFetchImpl, metrics, log, fallbackUrl: process.env.HL_INFO_FALLBACK || '' }) : null;
   /* r132: the TRUE execution status of every market, from this service's own switches + the venue's live metadata (Hyperliquid mainnet discovery,
    * cached 60 s by the relay). executable === execution.ready; a blocker names exactly what is missing. */
   async function executionFor() {

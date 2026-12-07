@@ -57,7 +57,7 @@ test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the
   /* r128: the Hyperliquid relay talks ONLY to Hyperliquid MAINNET, on exactly two fixed paths, and never signs anything (it only recovers signers) */
   const hx = prod['src/hl-exec.js'].replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(hx, /export const HL_API = 'https:\/\/api\.hyperliquid\.xyz';/);
-  assert.deepEqual([...hx.matchAll(/fetchImpl\(([^,]+),/g)].map(m => m[1].trim()).sort(), ['C.arbRpc', "api + '/exchange'", "api + '/info'"]);
+  assert.deepEqual([...hx.matchAll(/fetchImpl\(([^,]+),/g)].map(m => m[1].trim()).sort(), ['C.arbRpc', "api + '/exchange'", "api + '/info'", 'fallbackUrl']);   /* fallbackUrl = HL_INFO_FALLBACK (https only), used for read-only /info queries when Hyperliquid answers 429 */
   /* r129: Arbitrum RPC is read-only (balances, receipts); the relay can never send an Arbitrum transaction */
   assert.match(hx, /export const DEFAULT_ARB_RPC = 'https:\/\/arb1\.arbitrum\.io\/rpc';/);
   assert.deepEqual([...new Set([...hx.matchAll(/arb\('(eth_\w+)'/g)].map(m => m[1]))].sort(), ['eth_call', 'eth_getBalance', 'eth_getTransactionReceipt']);

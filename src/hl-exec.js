@@ -61,16 +61,25 @@ export function hlConfig(env) {
     perMinIp: 30, perMinUser: 20, ordersPerMinUser: 8, upstreamPerMin: 120 };
 }
 
-export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl = globalThis.fetch, metrics, log = () => {}, api = HL_API }) {
+export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl = globalThis.fetch, metrics, log = () => {}, api = HL_API, fallbackUrl = '' }) {
   const C = cfg.hl;
   /* ---------- Hyperliquid info (read-only) ---------- */
+  /* read-only queries only (this client never signs); the relay refuses anything else */
+  let fbCool = 0;
+  async function viaFallback(body) {
+    if (!/^https:\/\//.test(fallbackUrl) || now() < fbCool) return null;
+    try { const r = await fetchImpl(fallbackUrl, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
+      if (r.ok) return await r.json(); if (r.status === 429 || r.status >= 500) fbCool = now() + 8000; } catch { fbCool = now() + 8000; }
+    return null;
+  }
   async function info(body, ms = 15000) {
     if (limiter('hl|upstream', C.upstreamPerMin)) throw refuse(503, 'upstream_busy', 'Saturn is at its Hyperliquid request budget. Try again in a minute.');
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
     try {
       /* r193: Hyperliquid answers Render's shared IP with 429 now and then: one short retry before giving up */
       for (let i = 0; ; i++) { const r = await fetchImpl(api + '/info', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ac.signal });
-        if (r.status === 429 && i < 3) { await new Promise(res => setTimeout(res, 600 * (i + 1) + Math.floor(Math.random() * 500))); continue; }
+        if (r.status === 429 && fallbackUrl) { const j = await viaFallback(body); if (j != null) return j; }   /* Saturn's other backend has different egress IPs */
+        if (r.status === 429 && i < 2) { await new Promise(res => setTimeout(res, 500 * (i + 1) + Math.floor(Math.random() * 400))); continue; }
         if (!r.ok) throw new Error('http_' + r.status); return await r.json(); } }
     finally { clearTimeout(t) }
   }
