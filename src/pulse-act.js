@@ -112,10 +112,11 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
   }
   async function enrichOne() {
     while (queue.length && now() - queue[0].at > 900000) queue.shift();
+    if (hlInfo && typeof hlInfo.cooling === 'function' && hlInfo.cooling()) return;   /* Hyperliquid just rate-limited this server: wait, keep the queue */
     const it = queue.sort((a, b) => b.usd - a.usd).shift(); if (!it) return;
     const r = await post({ type: 'userFills', user: it.who });
     const fills = r && r.payload && Array.isArray(r.payload.data) ? r.payload.data : null;
-    if (!fills) { stats.enrichFail++; stats.lastErr = 'userFills ' + (r ? JSON.stringify(r).slice(0, 120) : 'no answer'); return; }
+    if (!fills) { stats.lastErr = 'userFills ' + (r ? JSON.stringify(r).slice(0, 120) : 'no answer'); it.tries = (it.tries || 0) + 1; if (it.tries < 5 && queue.length < 150) queue.push(it); else stats.enrichFail++; return; }   /* no answer is retried, not dropped */
     const mine = fills.filter(f => f && f.hash === it.hash && f.coin === it.coin);
     if (!mine.length) { stats.enrichFail++; stats.lastErr = 'fill not in userFills (' + fills.length + ' fills, coin ' + it.coin + ')'; return; }
     const c = classifyFills(mine);                       /* position event from the signed position before/after the fills, never from Buy/Sell */
