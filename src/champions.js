@@ -45,7 +45,8 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     let px = solUsd(); if (px > 0) lastPx = px; else { px = lastPx; if (!(px > 0)) { try { const r = await fetch('https://api.coinbase.com/v2/prices/SOL-USD/spot', { signal: AbortSignal.timeout(5000) }); const j = await r.json(); const v = Number(j && j.data && j.data.amount); if (v > 0) { px = lastPx = v; } } catch {} } } if (!(px > 0)) { log('champions: SOL price unavailable'); return { error: 'price_unavailable' }; }
     const w = await db.query("SELECT DISTINCT wallet FROM ledger_events WHERE chain = 'sol' LIMIT 500");
     const byW = new Map();
-    for (const r of w.rows) { try { const evs = await ledgerStore.events(r.wallet); byW.set(r.wallet, buildPositions(evs, { own: [r.wallet] })); } catch (e) { log('champions: ledger read failed', String(e && e.message || e).slice(0, 80)); } }
+    const one = async r => { try { const evs = await ledgerStore.events(r.wallet); byW.set(r.wallet, buildPositions(evs, { own: [r.wallet] })); } catch (e) { log('champions: ledger read failed', String(e && e.message || e).slice(0, 80)); } };
+    let qi = 0; await Promise.all(Array.from({ length: 8 }, async () => { while (qi < w.rows.length) await one(w.rows[qi++]); }));
     const since = WIN[period] ? Math.floor((now() - WIN[period]) / 1000) : 0;
     return { rows: rankTraders(byW, since, px) };
   }
