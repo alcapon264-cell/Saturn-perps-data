@@ -245,7 +245,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     },
     /* PROTECTED (bearer token, disabled when STATUS_TOKEN is unset): the detailed operational view. */
     pulseTraderApi: pulseTrader ? async q => pulseTrader.get(q.get('addr'), q.get('venue')) : null,
-    pulseApi: pulseAct ? async q => { const since = Math.max(0, Number(q.get('since')) || 0); return [200, { ok: true, at: now(), items: pulseAct.list({ since }).filter(i => i.kind !== 'perp' || i.act) }]   /* r235: a perp is offered only with its verified position action; stocks and predictions show without a P&L until one can be verified */; } : null,
+    pulseApi: pulseAct ? async q => { const since = Math.max(0, Number(q.get('since')) || 0); return [200, { ok: true, at: now(), items: pulseAct.list({ since, limit: 700 }) }]   /* r235: a perp is shown only with its verified position action. r248: unverified perps are now sent too (without an action); the client drops them unless its own Hyperliquid lookup verifies them, because this server's IP is rate-limited */; } : null,
     solBalanceApi: ledgerRpc ? (() => { const c = new Map(); return async q => {
       const w = String(q.get('w') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
       const h = c.get(w); if (h && now() - h.t < 10000) return [200, { ok: true, wallet: w, lamports: h.v, cached: true }];

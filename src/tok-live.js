@@ -254,7 +254,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
       lastPx.set(j.mint, { p, at: now() }); if (lastPx.size > 5000) lastPx.delete(lastPx.keys().next().value);
       const isBig = big && !!side && sol >= BIG_STORE_MIN;
       if (sig) { const rec = { type: 'trade', mint: j.mint, sig, w, side, sol, tok, p, at: ts, src: u.kind, name: clean(j.name), symbol: clean(j.symbol), mcUsd: pos(j.marketCapUsd) };
-        if (isBig) { rec.big = true; BIG.push(rec); if (BIG.length > 300) BIG.shift(); if (sol >= 3) { BIG5.push(rec); if (BIG5.length > 400) BIG5.shift(); } }
+        if (isBig) { rec.big = true; BIG.push(rec); if (BIG.length > 1500) BIG.shift(); if (sol >= 3) { BIG5.push(rec); if (BIG5.length > 1500) BIG5.shift(); } }
         const msg = JSON.stringify(rec); const t = now();
         for (const [ws, c] of clients) { if (!c.trades || !(c.mints.has(j.mint) || (w && c.wallets.has(w)) || (isBig && c.bigMin > 0 && sol >= c.bigMin))) continue; if (ws.readyState !== 1) continue;
           if (t - c.tw > 1000) { c.tw = t; c.tn = 0; } if (++c.tn > 30) { inc('tok_trade_rate_drop'); continue; }
@@ -310,7 +310,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
         if (c.pulse && !wasPulse) { for (const r of (pulseQueue ? pulseQueue.recent(150).map(p => p.payload) : POL.slice(-150))) { try { ws.send(JSON.stringify({ ...r, recent: true })); } catch {} } reconcile(); }
         setWallets(c, Array.isArray(m.wallets) ? m.wallets : []); const before = new Set(c.mints); setMints(c, m.mints);
         /* r163: on (re)subscribe -> recent big buys at once, and the last known price of every newly watched token */
-        if (c.bigMin && was !== c.bigMin) { for (const r of (c.bigMin >= 3 ? BIG5 : BIG).filter(x => x.sol >= c.bigMin).slice(c.bigMin >= 3 ? -150 : -60)) { try { ws.send(JSON.stringify({ ...r, recent: true })); } catch {} } }
+        if (c.bigMin && was !== c.bigMin) { for (const r of (c.bigMin >= 3 ? BIG5 : BIG).filter(x => x.sol >= c.bigMin).slice(c.bigMin >= 3 ? -500 : -300)) { try { ws.send(JSON.stringify({ ...r, recent: true })); } catch {} } }
         for (const mt of c.mints) { if (before.has(mt)) continue; const lp = lastPx.get(mt); if (lp) { try { ws.send(JSON.stringify({ type: 'tok', mint: mt, p: lp.p, n: 0, src: 'last', at: lp.at })); } catch {} } } }
     });
     on(ws, 'close', () => { if (!clients.has(ws)) return; setWallets(c, []); setMints(c, []); clients.delete(ws); inc('tok_client_closed'); });

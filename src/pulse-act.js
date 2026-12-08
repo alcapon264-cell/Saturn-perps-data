@@ -23,7 +23,7 @@ const clean = (v, n = 120) => typeof v === 'string' ? v.replace(/[\u0000-\u001f<
 
 export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalThis.fetch, now = Date.now, log = () => {}, mainCoins = [], stockCoins = [],
   setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval,
-  minPerp = 25000, minStock = 5000, minPm = 500, maxItems = 300, onTrade = null, hookMin = 500, hlInfo = null, hlInfoFailRef = null } = {}) {
+  minPerp = 25000, minStock = 5000, minPm = 500, maxItems = 1200, onTrade = null, hookMin = 500, hlInfo = null, hlInfoFailRef = null } = {}) {
   const items = [];                  /* newest first */
   const byId = new Map();
   const mids = new Map();            /* coin -> {px, at} */
