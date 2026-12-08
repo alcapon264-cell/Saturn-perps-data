@@ -27,7 +27,7 @@ export function rankTraders(positionsByWallet, sinceSec, solUsd) {
   return rows;
 }
 
-export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log = () => {}, api: ext = null, marketTraders = false }) {
+export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log = () => {}, api: ext = null, marketTraders = false, rpc = null }) {
   let lastPx = 0; const cache = new Map();
   const busy = new Set(); const good = new Map(); /* last good answer per list: served when a refresh fails (rate limit, outage) so the page never goes blank */
   async function cached(key, fn) {
@@ -43,7 +43,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
   }
   async function traders(period) {
     let px = solUsd(); if (px > 0) lastPx = px; else { px = lastPx; if (!(px > 0)) { try { const r = await fetch('https://api.coinbase.com/v2/prices/SOL-USD/spot', { signal: AbortSignal.timeout(5000) }); const j = await r.json(); const v = Number(j && j.data && j.data.amount); if (v > 0) { px = lastPx = v; } } catch {} } } if (!(px > 0)) { log('champions: SOL price unavailable'); return { error: 'price_unavailable' }; }
-    const w = await db.query("SELECT DISTINCT wallet FROM ledger_events WHERE chain = 'sol' LIMIT 500");
+    const w = await db.query("SELECT s.wallet FROM saturn_traders s WHERE EXISTS (SELECT 1 FROM ledger_events e WHERE e.wallet = s.wallet AND e.chain = 'sol') LIMIT 500");
     const byW = new Map();
     const one = async r => { try { const evs = await ledgerStore.events(r.wallet); byW.set(r.wallet, buildPositions(evs, { own: [r.wallet] })); } catch (e) { log('champions: ledger read failed', String(e && e.message || e).slice(0, 80)); } };
     let qi = 0; await Promise.all(Array.from({ length: 8 }, async () => { while (qi < w.rows.length) await one(w.rows[qi++]); }));
@@ -228,9 +228,23 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
       req.on('data', c => { n += c.length; if (n > max) { clearTimeout(t); no(Object.assign(new Error('body_too_large'), { code: 413 })); req.destroy(); } else chunks.push(c); });
       req.on('end', () => { clearTimeout(t); ok(Buffer.concat(chunks).toString('utf8')); }); req.on('error', e => { clearTimeout(t); no(e); }); });
   }
+  /* POST /v1/champions/traded {wallet, sig}: the app reports a trade it just made. The server reads that transaction itself and only counts it when it succeeded and the wallet paid for it. */
+  async function traded(b) {
+    const wallet = b && b.wallet, sig = b && b.sig;
+    if (!ADDR.test(String(wallet || '')) || typeof sig !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{60,100}$/.test(sig)) return [400, { ok: false, error: 'bad_request' }];
+    if (!rpc) return [503, { ok: false, error: 'unavailable' }];
+    let tx; try { tx = await rpc.tx(sig); } catch { return [503, { ok: false, error: 'rpc' }]; }
+    if (!tx) return [404, { ok: false, error: 'not_found_yet' }];
+    const keys = tx.transaction && tx.transaction.message && tx.transaction.message.accountKeys, payer = keys && (typeof keys[0] === 'string' ? keys[0] : keys[0] && keys[0].pubkey);
+    if (payer !== wallet || (tx.meta && tx.meta.err)) return [403, { ok: false, error: 'not_this_wallet' }];
+    const t = now();
+    await db.query('INSERT INTO saturn_traders(wallet, first_ts, last_ts, n) VALUES ($1, $2, $2, 1) ON CONFLICT (wallet) DO UPDATE SET last_ts = EXCLUDED.last_ts, n = saturn_traders.n + 1', [wallet, t]);
+    for (const per of Object.keys(WIN)) cache.delete('traders|' + per);
+    return [200, { ok: true }];
+  }
   async function handlePost(req) {
     let b; try { b = JSON.parse(await readBody(req)); } catch (e) { return [e.code || 400, { ok: false, error: e.code ? e.message : 'bad_json' }]; }
-    try { return await checkin(b); } catch (e) { log('champions checkin failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
+    try { return req.url && req.url.split('?')[0] === '/v1/champions/traded' ? await traded(b) : await checkin(b); } catch (e) { log('champions checkin failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
   }
   /* keep the lists warm: build every period in the background (now, then every 50 s) so a phone never waits for a cold build */
   function warm() { for (const per of ['all', '30d', '7d', '24h']) cached('traders|' + per, () => build('traders', per)).catch(() => {}); }

@@ -43,7 +43,7 @@ export function createHttpHandler({ pulseHistApi = null, cfg, store, limiter, no
       const isGw = !!gateway && path.startsWith('/v1/perps/jup/');
       const isHl = !!hlGateway && path.startsWith('/v1/perps/hl/');   /* r128 Hyperliquid relay: src/hl-exec.js */
       const isPmx = !!pmTrade && path.startsWith('/v1/pm/x/');   /* r143 Prediction trading support: src/pm-trade.js (builder signing for wallet setup only; no orders) */
-      if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'access-control-allow-methods': isGw || isHl || isPmx || path === '/v1/champions/checkin' ? 'GET, POST, OPTIONS' : 'GET, OPTIONS', 'access-control-allow-headers': 'Content-Type', 'access-control-max-age': '600' }); return res.end(); }
+      if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'access-control-allow-methods': isGw || isHl || isPmx || path === '/v1/champions/checkin' || path === '/v1/champions/traded' ? 'GET, POST, OPTIONS' : 'GET, OPTIONS', 'access-control-allow-headers': 'Content-Type', 'access-control-max-age': '600' }); return res.end(); }
       const ip = clientIp(req, cfg.http.trustedProxyHops);
       if (isGw) {
         if (isShuttingDown()) return err(res, 503, 'shutting_down', cors);
@@ -60,7 +60,7 @@ export function createHttpHandler({ pulseHistApi = null, cfg, store, limiter, no
         const [code, body] = await pmTrade.handle(req, path, q, ip);
         return send(res, code, body, { ...cors, 'cache-control': 'no-store' });
       }
-      if (championsApi && path === '/v1/champions/checkin' && req.method === 'POST') {
+      if (championsApi && (path === '/v1/champions/checkin' || path === '/v1/champions/traded') && req.method === 'POST') {
         if (limiter(ip + '|champ-ci', 20)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '60' });
         const [code, body] = await championsApi.postReq(req);
         return send(res, code, body, { ...cors, 'cache-control': 'no-store' });
