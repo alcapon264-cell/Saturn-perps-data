@@ -225,6 +225,22 @@ test('r129 TP/SL group (normalTpsl): accepted when reduce-only, opposite side, s
   assert.equal(S.F.sent.length, 1);
 });
 
+test('r232 TP/SL on an open position (positionTpsl): trigger orders only, reduce-only, size 0; wrong side, bad size, mixed sides refused', opts, async t => {
+  const S = await setup(t);
+  const trg = (kind, px, o = {}) => ({ a: 1, b: false, p: px, s: '0', r: true, t: { trigger: { isMarket: true, triggerPx: px, tpsl: kind } }, ...o });
+  const grp = (orders) => ({ type: 'order', orders, grouping: 'positionTpsl' });
+  const ok = await S.call(l1(grp([trg('tp', '45'), trg('sl', '35')]), S.now())); assert.equal(ok.code, 200, JSON.stringify(ok.body));
+  assert.equal(S.F.sent[0].action.grouping, 'positionTpsl'); assert.equal(S.F.sent[0].action.orders.length, 2); assert.equal(S.F.sent[0].action.orders[0].s, '0');
+  assert.equal((await S.call(l1(grp([trg('sl', '40')]), S.now() + 1))).body.error, 'bad_tpsl', 'long stop loss above the market');
+  assert.equal((await S.call(l1(grp([trg('tp', '30')]), S.now() + 2))).body.error, 'bad_tpsl', 'long take profit below the market');
+  assert.equal((await S.call(l1(grp([trg('sl', '35', { s: '0.4' })]), S.now() + 3))).body.error, 'bad_tpsl', 'size must be 0');
+  assert.equal((await S.call(l1(grp([trg('sl', '35', { r: false })]), S.now() + 4))).body.error, 'bad_tpsl', 'must be reduce-only');
+  assert.equal((await S.call(l1(grp([trg('tp', '45'), trg('sl', '35', { b: true })]), S.now() + 5))).body.error, 'bad_tpsl', 'both on one side');
+  assert.equal((await S.call(l1(grp([trg('tp', '45'), trg('tp', '46')]), S.now() + 6))).body.error, 'bad_tpsl', 'one of each kind');
+  assert.equal((await S.call(l1({ type: 'order', orders: [trg('sl', '35')], grouping: 'na' }, S.now() + 7))).body.error, 'bad_order', 'a lone trigger order without the position grouping is still refused');
+  assert.equal(S.F.sent.length, 1);
+});
+
 test('r129 L1 action signed directly by the user\'s own Saturn Wallet (no agent) is accepted; a stranger is not', opts, async t => {
   const S = await setup(t, { hl: { agents: [] } });
   assert.equal((await S.call(l1(order(), S.now(), USERK))).code, 200);

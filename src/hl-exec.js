@@ -130,13 +130,13 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
   /* ---------- canonical actions (exact field order the official SDK hashes) ---------- */
   function canonOrder(a) {
     /* one order (grouping "na"), or r129 one entry order + its TP and/or SL (grouping "normalTpsl"); never a builder fee */
-    if (!onlyKeys(a, ['type', 'orders', 'grouping', 'builder']) || !Array.isArray(a.orders) || !((a.grouping === 'na' && a.orders.length === 1) || (a.grouping === 'normalTpsl' && a.orders.length >= 2 && a.orders.length <= 3)))
+    if (!onlyKeys(a, ['type', 'orders', 'grouping', 'builder']) || !Array.isArray(a.orders) || !((a.grouping === 'na' && a.orders.length === 1) || (a.grouping === 'normalTpsl' && a.orders.length >= 2 && a.orders.length <= 3) || (a.grouping === 'positionTpsl' && a.orders.length >= 1 && a.orders.length <= 2)))
       throw refuse(400, 'bad_action', 'One order (or one order with its TP/SL) per request.');
     if (a.builder !== undefined && !(onlyKeys(a.builder, ['b', 'f']) && ADDR.test(a.builder.b) && Number.isInteger(a.builder.f))) throw refuse(400, 'bad_action', 'Malformed fee field.');
     const wires = a.orders.map((o, i) => {
       const lim = o && o.t && onlyKeys(o.t, ['limit']) && onlyKeys(o.t.limit, ['tif']) && ['Gtc', 'Ioc', 'Alo'].includes(o.t.limit.tif);
       const trg = o && o.t && onlyKeys(o.t, ['trigger']) && onlyKeys(o.t.trigger, ['isMarket', 'triggerPx', 'tpsl']) && o.t.trigger.isMarket === true && DEC.test(o.t.trigger.triggerPx) && ['tp', 'sl'].includes(o.t.trigger.tpsl);
-      if (!onlyKeys(o, ['a', 'b', 'p', 's', 'r', 't', 'c']) || !Number.isInteger(o.a) || typeof o.b !== 'boolean' || typeof o.r !== 'boolean' || !DEC.test(o.p) || !DEC.test(o.s) || !(i === 0 ? lim : trg))
+      if (!onlyKeys(o, ['a', 'b', 'p', 's', 'r', 't', 'c']) || !Number.isInteger(o.a) || typeof o.b !== 'boolean' || typeof o.r !== 'boolean' || !DEC.test(o.p) || !DEC.test(o.s) || !((i === 0 && a.grouping !== 'positionTpsl') ? lim : trg))
         throw refuse(400, 'bad_order', 'Malformed order.');
       if (o.p !== H.floatToWire(Number(o.p)) || o.s !== H.floatToWire(Number(o.s)) || (trg && o.t.trigger.triggerPx !== H.floatToWire(Number(o.t.trigger.triggerPx)))) throw refuse(400, 'bad_order', 'Price and size must be in canonical form.');
       if (o.c !== undefined && !CLOID.test(o.c)) throw refuse(400, 'bad_order', 'Bad client order id.');
@@ -146,6 +146,10 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
     if (a.grouping === 'normalTpsl') {
       const [m0, ...ch] = wires, kinds = ch.map(x => x.t.trigger.tpsl);
       if (m0.r || new Set(kinds).size !== kinds.length || ch.some(x => x.a !== m0.a || x.b === m0.b || !x.r || x.s !== m0.s || x.p !== x.t.trigger.triggerPx)) throw refuse(400, 'bad_tpsl', 'TP/SL must be reduce-only, opposite side, same market and size as the order.');
+    }
+    if (a.grouping === 'positionTpsl') {   /* r232: TP/SL on a position that is already open: trigger orders only, reduce-only, size "0" (the whole position, as Hyperliquid's own app sends it), one market, one side, one of each kind */
+      const kinds = wires.map(x => x.t.trigger.tpsl);
+      if (new Set(kinds).size !== kinds.length || wires.some(x => x.a !== wires[0].a || x.b !== wires[0].b || !x.r || x.s !== '0' || x.p !== x.t.trigger.triggerPx)) throw refuse(400, 'bad_tpsl', 'Position TP/SL must be reduce-only trigger orders of size 0 on one market and one side.');
     }
     const out = { type: 'order', orders: wires, grouping: a.grouping };   /* key order = official SDK: type, orders, grouping, builder */
     if (a.builder !== undefined) out.builder = { b: a.builder.b.toLowerCase(), f: a.builder.f };
@@ -216,7 +220,19 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
       return { m };
     }
     const o = a.orders[0], m = await byAsset(o.a); if (!m) throw refuse(400, 'unknown_asset', 'Not a Saturn Hyperliquid market.');
-    const fs = await feeState();   /* r131: exactly Saturn's builder + 0.06% on every order while the fee is collectable; no other builder ever */
+    const fs = await feeState();
+    if (a.grouping === 'positionTpsl') {   /* r232: same fee rule as every order; the trigger must sit on the right side of the live price for the position it protects (o.b is the CLOSING side: sell = long, buy = short) */
+      if (fs.collecting) { if (!a.builder || a.builder.b !== fs.want.b || a.builder.f !== fs.want.f) throw refuse(400, a.builder ? 'saturn_fee_mismatch' : 'saturn_fee_required', 'Orders must carry Saturn\'s ' + SATURN_PERPS_FEE.percent + ' platform fee.'); }
+      else if (a.builder) throw refuse(400, 'builder_not_allowed', 'Saturn\'s fee is not active, so orders cannot carry a builder fee.');
+      const ref0 = await mid(m); if (!ref0) throw refuse(503, 'no_price', 'No live Hyperliquid price for ' + m.market + ' right now.');
+      const long0 = o.b === false;
+      for (const x of a.orders) {
+        const tp = x.t.trigger.tpsl === 'tp', trig = Number(x.t.trigger.triggerPx);
+        const okSide = tp ? (long0 ? trig > ref0 : trig < ref0) : (long0 ? trig < ref0 : trig > ref0);
+        if (!okSide || Math.abs(trig - ref0) / ref0 > 0.9 || !(trig > 0)) throw refuse(400, 'bad_tpsl', (tp ? 'Take profit' : 'Stop loss') + ' price is on the wrong side of the market.');
+      }
+      return { m, notional: 0, ref: ref0 };
+    }   /* r131: exactly Saturn's builder + 0.06% on every order while the fee is collectable; no other builder ever */
     if (fs.collecting) { if (!a.builder || a.builder.b !== fs.want.b || a.builder.f !== fs.want.f) throw refuse(400, a.builder ? 'saturn_fee_mismatch' : 'saturn_fee_required', 'Orders must carry Saturn\'s ' + SATURN_PERPS_FEE.percent + ' platform fee.'); }
     else {
       if (a.builder) throw refuse(400, 'builder_not_allowed', 'Saturn\'s fee is not active, so orders cannot carry a builder fee.');
@@ -284,7 +300,7 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
           if (ag.validUntil && Number(ag.validUntil) <= t) throw refuse(401, 'agent_expired', 'Your Saturn trading key expired. Enable trading again.');
         }
         pol = await checkL1(action, user);
-        if (type === 'order') { const o = action.orders[0]; Object.assign(row, { market: pol.m.market, asset: o.a, is_buy: o.b, size: Number(o.s), price: Number(o.p), reduce_only: o.r, tif: o.t.limit.tif, cloid: o.c || null, notional_usd: pol.notional, saturn_fee_tenths_bp: action.builder ? action.builder.f : null }); }
+        if (type === 'order') { const o = action.orders[0]; Object.assign(row, { market: pol.m.market, asset: o.a, is_buy: o.b, size: Number(o.s), price: Number(o.p), reduce_only: o.r, tif: o.t.limit ? o.t.limit.tif : null, cloid: o.c || null, notional_usd: pol.notional, saturn_fee_tenths_bp: action.builder ? action.builder.f : null }); }
         else row.market = pol.m.market;
       } else throw refuse(400, 'action_not_allowed', 'This action is not allowed through Saturn.');
     } catch (e) {
