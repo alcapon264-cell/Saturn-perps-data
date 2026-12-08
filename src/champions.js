@@ -27,7 +27,7 @@ export function rankTraders(positionsByWallet, sinceSec, solUsd) {
   return rows;
 }
 
-export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log = () => {}, api: ext = null }) {
+export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log = () => {}, api: ext = null, marketTraders = false }) {
   const cache = new Map();
   const busy = new Set(); const good = new Map(); /* last good answer per list: served when a refresh fails (rate limit, outage) so the page never goes blank */
   async function cached(key, fn) {
@@ -182,7 +182,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     if (kind === 'creators') return [501, { ok: false, error: 'not_available' }];
     if (kind !== 'traders' && kind !== 'perps' && kind !== 'streaks') return [400, { ok: false, error: 'bad_kind' }];
     if ((kind === 'traders' || kind === 'perps') && !(period in WIN)) return [400, { ok: false, error: 'bad_period' }];
-    let r; try { r = await cached(kind + '|' + (kind !== 'streaks' ? period : '-'), async () => { if (kind === 'streaks') return streaks(); if (kind === 'perps') return perpsMarket(period); if (ext && ext.key) { try { const m = await market(period); if (m.rows.length) { try { const own = await traders(period); const mine = new Map((own.rows || []).map(x => [x.wallet, x])); m.rows.forEach(x => { if (mine.has(x.wallet)) x.saturn = true; }); m.own = mine; } catch {} return m; } } catch (e) { log('champions market failed', String(e && e.message || e).slice(0, 160)); } } return traders(period); }); } catch (e) { log('champions failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
+    let r; try { r = await cached(kind + '|' + (kind !== 'streaks' ? period : '-'), async () => { if (kind === 'streaks') return streaks(); if (kind === 'perps') return perpsMarket(period); if (ext && ext.key && marketTraders) { try { const m = await market(period); if (m.rows.length) { try { const own = await traders(period); const mine = new Map((own.rows || []).map(x => [x.wallet, x])); m.rows.forEach(x => { if (mine.has(x.wallet)) x.saturn = true; }); m.own = mine; } catch {} return m; } } catch (e) { log('champions market failed', String(e && e.message || e).slice(0, 160)); } } return traders(period); }); } catch (e) { log('champions failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
     if (r.error) return [503, { ok: false, error: r.error }];
     if (kind === 'traders' && r.rows && r.rows.length) { try { wantTokens(r.rows.slice(0, limit)); wantPf(r.rows.slice(0, limit)); await settle(q.get('wait') === '0' ? 0 : 1500); } catch {} }
     let mine = ADDR.test(w) ? r.rows.find(x => x.wallet === w) : null; if (!mine && r.own && r.own.has(w)) { const ov = r.own.get(w).value; mine = { rank: r.rows.filter(x => x.value > ov).length + 1, value: ov, projected: true }; }
