@@ -169,9 +169,11 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     const f = ext && ext.fetchImpl; if (!f) return { error: 'unavailable' };
     const r = await f((ext.hlStats || 'https://stats-data.hyperliquid.xyz/Mainnet/leaderboard'), { headers: { accept: 'application/json' } });
     if (!r.ok) { try { log('champions perps leaderboard http', r.status); } catch {} return { error: 'unavailable' }; }
+    /* only accounts that placed a real order through Saturn (the relay's own audit table); the public board's other accounts are bots and vaults nobody can check */
+    let mine = null; try { const q = await db.query("SELECT DISTINCT user_addr FROM perps_hl_requests WHERE action_type = 'order' AND state = 'submitted' LIMIT 2000"); mine = new Set(q.rows.map(x => String(x.user_addr).toLowerCase())); } catch (e) { log('champions perps saturn list failed', String(e && e.message || e).slice(0, 80)); mine = new Set(); }
     const j = await r.json(), list = (j && j.leaderboardRows) || [], key = HLW[period], rows = [];
     for (const t of list) {
-      const a = String((t && t.ethAddress) || ''); if (!/^0x[0-9a-fA-F]{40}$/.test(a)) continue;
+      const a = String((t && t.ethAddress) || ''); if (!/^0x[0-9a-fA-F]{40}$/.test(a) || !mine.has(a.toLowerCase())) continue;
       const wp = Array.isArray(t.windowPerformances) ? t.windowPerformances.find(x => x && x[0] === key) : null, v = Number(wp && wp[1] && wp[1].pnl);
       if (!(v > 0)) continue;
       const row = { wallet: a, value: +v.toFixed(2) }; if (t.displayName) row.name = String(t.displayName).slice(0, 40); rows.push(row);
