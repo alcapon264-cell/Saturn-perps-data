@@ -52,6 +52,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
   }
   /* Market-wide traders: Solana Tracker PnL leaderboard (realized profit over 1 / 7 / 30 / 90 days), profitable wallets only. Saturn users keep their Saturn
    * name in the app (the browser looks them up); `saturn` marks wallets that also appear in Saturn's own ledger. Cached 5 min; the ledger ranking is the fallback. */
+  const MAX_PROFIT = 5e6; /* a realized profit above $5M is treated as bad data (bots, rugged-token pricing) and left off */
   const DAYS = { '24h': 1, '7d': 7, '30d': 30, all: 90 };
   async function market(period) {
     const u = (ext.base || 'https://data.solanatracker.io') + '/v2/pnl/leaderboard/top?days=' + DAYS[period] + '&sort=realized&direction=desc&limit=200&minTrades=3&minDays=1&minInvested=1';
@@ -62,7 +63,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     const rows = [];
     for (const t of list) {
       const w = t && t.wallet; if (!ADDR.test(String(w || ''))) continue;
-      const v = Number((t.period && t.period.realized) != null ? t.period.realized : (t.ending && t.ending.pnl && t.ending.pnl.realized)); if (!(v > 0)) continue;
+      const v = Number((t.period && t.period.realized) != null ? t.period.realized : (t.ending && t.ending.pnl && t.ending.pnl.realized)); if (!(v > 0) || v > MAX_PROFIT) continue;
       const wr = Number(t.winRate != null ? t.winRate : (t.period && t.period.days && t.period.days.winRate)), id = t.identity || {};
       const row = { wallet: w, value: +v.toFixed(2), trades: Number(t.counts && t.counts.trades) || undefined };
       { const tk = t.tokens, nums = o => o && typeof o === 'object' ? Object.values(o).map(Number).filter(Number.isFinite) : [], tc = Array.isArray(tk) ? tk.length : (typeof tk === 'number' ? tk : (tk && typeof tk === 'object' ? Number(tk.total != null ? tk.total : (tk.count != null ? tk.count : (tk.traded != null ? tk.traded : Math.max(0, ...nums(tk))))) : Number(t.counts && (t.counts.tokens != null ? t.counts.tokens : t.counts.tokensTraded)))); if (Number.isFinite(tc) && tc > 0) row.tokenCount = Math.round(tc); }
@@ -177,13 +178,19 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     rows.sort((x, y) => y.value - x.value); const top = rows.slice(0, 200); top.forEach((x, i) => { x.rank = i + 1; });
     return { rows: top };
   }
+  const build = (kind, period) => (async () => { if (kind === 'streaks') return streaks(); if (kind === 'perps') return perpsMarket(period); if (ext && ext.key && marketTraders) { try { const m = await market(period); if (m.rows.length) { try { const own = await traders(period); const mine = new Map((own.rows || []).map(x => [x.wallet, x])); m.rows.forEach(x => { if (mine.has(x.wallet)) x.saturn = true; }); m.own = mine; } catch {} return m; } } catch (e) { log('champions market failed', String(e && e.message || e).slice(0, 160)); } } return traders(period); })();
   async function api(q) {
     const kind = String(q.get('kind') || 'traders'), period = String(q.get('period') || 'all'), w = String(q.get('w') || '');
     const limit = Math.max(1, Math.min(200, parseInt(q.get('limit') || '50', 10) || 50));
+    if (kind === 'trader') {
+      if (!ADDR.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
+      for (const per of ['30d', '7d', 'all', '24h']) { try { const L = await cached('traders|' + per, () => build('traders', per)); const x = L && L.rows && L.rows.find(y => y.wallet === w); if (x && !x.saturn) return [200, { ok: true, row: { wallet: w, period: per, value: x.value, winRate: x.winRate, trades: x.trades, tokens: x.tokens } }]; } catch {} }
+      return [200, { ok: true, row: null }];
+    }
     if (kind === 'creators') return [501, { ok: false, error: 'not_available' }];
     if (kind !== 'traders' && kind !== 'perps' && kind !== 'streaks') return [400, { ok: false, error: 'bad_kind' }];
     if ((kind === 'traders' || kind === 'perps') && !(period in WIN)) return [400, { ok: false, error: 'bad_period' }];
-    let r; try { r = await cached(kind + '|' + (kind !== 'streaks' ? period : '-'), async () => { if (kind === 'streaks') return streaks(); if (kind === 'perps') return perpsMarket(period); if (ext && ext.key && marketTraders) { try { const m = await market(period); if (m.rows.length) { try { const own = await traders(period); const mine = new Map((own.rows || []).map(x => [x.wallet, x])); m.rows.forEach(x => { if (mine.has(x.wallet)) x.saturn = true; }); m.own = mine; } catch {} return m; } } catch (e) { log('champions market failed', String(e && e.message || e).slice(0, 160)); } } return traders(period); }); } catch (e) { log('champions failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
+    let r; try { r = await cached(kind + '|' + (kind !== 'streaks' ? period : '-'), () => build(kind, period)); } catch (e) { log('champions failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
     if (r.error) return [503, { ok: false, error: r.error }];
     if (kind === 'traders' && r.rows && r.rows.length) { try { wantTokens(r.rows.slice(0, limit)); wantPf(r.rows.slice(0, limit)); await settle(q.get('wait') === '0' ? 0 : 1500); } catch {} }
     let mine = ADDR.test(w) ? r.rows.find(x => x.wallet === w) : null; if (!mine && r.own && r.own.has(w)) { const ov = r.own.get(w).value; mine = { rank: r.rows.filter(x => x.value > ov).length + 1, value: ov, projected: true }; }
@@ -211,6 +218,6 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     try { return await checkin(b); } catch (e) { log('champions checkin failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
   }
   /* keep the lists warm: build every period in the background (now, then every 50 s) so a phone never waits for a cold build */
-  function warm() { for (const per of ['all', '30d', '7d', '24h']) cached('traders|' + per, async () => traders(per)).catch(() => {}); }
+  function warm() { for (const per of ['all', '30d', '7d', '24h']) cached('traders|' + per, () => build('traders', per)).catch(() => {}); }
   return { api, checkin, handlePost, warm };
 }
