@@ -178,13 +178,27 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     rows.sort((x, y) => y.value - x.value); const top = rows.slice(0, 200); top.forEach((x, i) => { x.rank = i + 1; });
     return { rows: top };
   }
+  /* daily realized profit (USD) for one market wallet, last 90 days, from the PnL chart endpoint; kept 10 min, a miss kept 2 min */
+  const wcC = new Map();
+  async function walletChart(w) {
+    const c = wcC.get(w); if (c && now() - c.t < (c.v ? 600000 : 120000)) return c.v;
+    let v = null;
+    try {
+      if (ext && ext.key) {
+        const r = await ext.fetchImpl((ext.base || 'https://data.solanatracker.io') + '/v2/pnl/wallets/' + w + '/chart?time_from=' + Math.floor(now() / 1000 - 90 * 86400), { headers: { 'x-api-key': ext.key, accept: 'application/json' } });
+        if (r && r.ok) { const j = await r.json(), pts = Array.isArray(j && j.points) ? j.points : []; v = pts.map(p => ({ t: Number(p.time), d: Number(p.activity && p.activity.realizedPnl) })).filter(p => p.t > 0 && Number.isFinite(p.d)); if (!v.length) v = null; }
+      }
+    } catch {}
+    wcC.set(w, { t: now(), v }); if (wcC.size > 300) wcC.delete(wcC.keys().next().value); return v;
+  }
   const build = (kind, period) => (async () => { if (kind === 'streaks') return streaks(); if (kind === 'perps') return perpsMarket(period); if (ext && ext.key && marketTraders) { try { const m = await market(period); if (m.rows.length) { try { const own = await traders(period); const mine = new Map((own.rows || []).map(x => [x.wallet, x])); m.rows.forEach(x => { if (mine.has(x.wallet)) x.saturn = true; }); m.own = mine; } catch {} return m; } } catch (e) { log('champions market failed', String(e && e.message || e).slice(0, 160)); } } return traders(period); })();
   async function api(q) {
     const kind = String(q.get('kind') || 'traders'), period = String(q.get('period') || 'all'), w = String(q.get('w') || '');
     const limit = Math.max(1, Math.min(200, parseInt(q.get('limit') || '50', 10) || 50));
     if (kind === 'trader') {
+      const chart = ADDR.test(w) ? await walletChart(w) : null;
       if (!ADDR.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
-      for (const per of ['30d', '7d', 'all', '24h']) { try { const L = await cached('traders|' + per, () => build('traders', per)); const x = L && L.rows && L.rows.find(y => y.wallet === w); if (x && !x.saturn) return [200, { ok: true, row: { wallet: w, period: per, value: x.value, winRate: x.winRate, trades: x.trades, tokens: x.tokens } }]; } catch {} }
+      for (const per of ['30d', '7d', 'all', '24h']) { try { const L = await cached('traders|' + per, () => build('traders', per)); const x = L && L.rows && L.rows.find(y => y.wallet === w); if (x && !x.saturn) return [200, { ok: true, row: { wallet: w, period: per, value: x.value, winRate: x.winRate, trades: x.trades, tokens: x.tokens, chart } }]; } catch {} }
       return [200, { ok: true, row: null }];
     }
     if (kind === 'creators') return [501, { ok: false, error: 'not_available' }];
