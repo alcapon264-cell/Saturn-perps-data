@@ -67,6 +67,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
       const wr = Number(t.winRate != null ? t.winRate : (t.period && t.period.days && t.period.days.winRate)), id = t.identity || {};
       const row = { wallet: w, value: +v.toFixed(2), trades: Number(t.counts && t.counts.trades) || undefined };
       { const tk = t.tokens, nums = o => o && typeof o === 'object' ? Object.values(o).map(Number).filter(Number.isFinite) : [], tc = Array.isArray(tk) ? tk.length : (typeof tk === 'number' ? tk : (tk && typeof tk === 'object' ? Number(tk.total != null ? tk.total : (tk.count != null ? tk.count : (tk.traded != null ? tk.traded : Math.max(0, ...nums(tk))))) : Number(t.counts && (t.counts.tokens != null ? t.counts.tokens : t.counts.tokensTraded)))); if (Number.isFinite(tc) && tc > 0) row.tokenCount = Math.round(tc); }
+      { const un = Number(t.ending && t.ending.pnl && t.ending.pnl.unrealized); if (Number.isFinite(un)) row.unreal = +un.toFixed(2); }
       if (Number.isFinite(wr)) row.winRate = Math.round(wr <= 1 ? wr * 100 : wr);
       if (id.name) row.name = String(id.name).slice(0, 40);
       if (id.twitter) row.handle = String(id.twitter).replace(/^@/, '').slice(0, 30);
@@ -198,7 +199,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     if (kind === 'trader') {
       const chart = ADDR.test(w) ? await walletChart(w) : null;
       if (!ADDR.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
-      for (const per of ['30d', '7d', 'all', '24h']) { try { const L = await cached('traders|' + per, () => build('traders', per)); const x = L && L.rows && L.rows.find(y => y.wallet === w); if (x && !x.saturn) return [200, { ok: true, row: { wallet: w, period: per, value: x.value, winRate: x.winRate, trades: x.trades, tokens: x.tokens, chart } }]; } catch {} }
+      for (const per of ['30d', '7d', 'all', '24h']) { try { const L = await cached('traders|' + per, () => build('traders', per)); const x = L && L.rows && L.rows.find(y => y.wallet === w); if (x && !x.saturn) return [200, { ok: true, row: { wallet: w, period: per, value: x.value, winRate: x.winRate, trades: x.trades, tokens: x.tokens, unreal: x.unreal, chart } }]; } catch {} }
       return [200, { ok: true, row: null }];
     }
     if (kind === 'creators') return [501, { ok: false, error: 'not_available' }];
