@@ -210,5 +210,7 @@ export function createChampions({ db, ledgerStore, solUsd, now = Date.now, log =
     let b; try { b = JSON.parse(await readBody(req)); } catch (e) { return [e.code || 400, { ok: false, error: e.code ? e.message : 'bad_json' }]; }
     try { return await checkin(b); } catch (e) { log('champions checkin failed', String(e && e.message || e).slice(0, 100)); return [503, { ok: false, error: 'unavailable' }]; }
   }
-  return { api, checkin, handlePost };
+  /* keep the lists warm: build every period in the background (now, then every 50 s) so a phone never waits for a cold build */
+  function warm() { for (const per of ['all', '30d', '7d', '24h']) cached('traders|' + per, async () => traders(per)).catch(() => {}); }
+  return { api, checkin, handlePost, warm };
 }
