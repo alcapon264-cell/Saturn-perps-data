@@ -39,7 +39,7 @@ test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the
   { const pa = prod['src/pulse-act.js'], pac = pa.replace(/\/\*[\s\S]*?\*\//g, '');
     assert.match(pa, /const PM_DATA = 'https:\/\/data-api\.polymarket\.com\/v2', PM_CLOB = 'https:\/\/clob\.polymarket\.com';/); assert.match(pa, /export const PA_HL_WS = 'wss:\/\/api\.hyperliquid\.xyz\/ws';/);
     assert.deepEqual([...pac.matchAll(/getJson\(([^)]+)\)/g)].map(m => m[1].trim()).filter(x => x !== 'u'), ["PM_DATA + '/trades?limit=100&taker_only=true&filter_type=CASH&filter_amount=' + minPm", "PM_CLOB + '/midpoint?token_id=' + t", "PM_DATA + '/positions?user=' + it.who + '&limit=100'"]);
-    assert.deepEqual([...pac.matchAll(/\{ type: '(\w+)', user: it\.who/g)].map(m => m[1]).sort(), ['clearinghouseState', 'clearinghouseState', 'userFills']);
+    assert.deepEqual([...pac.matchAll(/\{ type: '(\w+)', user: it\.who/g)].map(m => m[1]).sort(), ['clearinghouseState', 'clearinghouseState', 'userFillsByTime']);
     assert.ok(!/'POST'|method: 'POST'/.test(pac) && !/privateKey|\bsign\w*\(|exchange/i.test(pac), 'pulse-act never trades or signs (its only WebSocket "post" is an info read)'); }
   /* r232: the trader profile only reads public exchange data: info reads on Hyperliquid (userFills / clearinghouseState / portfolio), GETs on Polymarket's data API; it never trades or signs */
   { const pt0 = prod['src/pulse-trader.js'].replace(/\/\*[\s\S]*?\*\//g, ''); assert.ok(!/privateKey|\bsign\w*\(|\/exchange|\/order/i.test(pt0), 'pulse-trader never trades or signs'); }
@@ -100,7 +100,7 @@ test('HTTP surface: data routes are GET/OPTIONS only; only the gateway reads bod
   assert.match(prod['src/pm-trade.js'], /maxBody = 16 \* 1024/, 'r143: builder-signing bodies are size-capped');
   const g = prod['src/gateway.js']; assert.match(g, /if \(!G\.executionEnabled\)/, 'transaction routes are behind the execution switch'); assert.match(g, /G\.maxBody/);
   for (const [f, t] of Object.entries(prod)) { if (/live-check/.test(f)) continue; assert.ok(!/\beval\s*\(|new Function|child_process|require\(\s*[^'"]|import\(\s*[^'"]/.test(t) || f === 'server.js', f); }
-  assert.deepEqual([...new Set([...h.matchAll(/path === '([^']+)'/g)].map(m => m[1]))].sort(), ['/', '/healthz', '/internal/status', '/v1/champions', '/v1/champions/checkin', '/v1/gt', '/v1/ledger/wallet', '/v1/perps/candles', '/v1/perps/markets', '/v1/pm/px', '/v1/pm/wallet/status', '/v1/pulse/activity', '/v1/pulse/trader', '/v1/sol/balance', '/v1/stocks', '/v1/tok/candles', '/v1/tok/feed', '/v1/tok/meta', '/v1/tok/pnl', '/v1/tok/risk', '/v1/tok/trader']);   /* r144.3 live coin prices (GET, no body) */   /* r141 read-only Polygon verifier (GET only, checked below) */
+  assert.deepEqual([...new Set([...h.matchAll(/path === '([^']+)'/g)].map(m => m[1]))].sort(), ['/', '/healthz', '/internal/status', '/v1/champions', '/v1/champions/checkin', '/v1/gt', '/v1/ledger/wallet', '/v1/perps/candles', '/v1/perps/markets', '/v1/pm/px', '/v1/pm/wallet/status', '/v1/pulse/activity', '/v1/pulse/history', '/v1/pulse/trader', '/v1/sol/balance', '/v1/stocks', '/v1/tok/candles', '/v1/tok/feed', '/v1/tok/meta', '/v1/tok/pnl', '/v1/tok/risk', '/v1/tok/trader']);   /* r144.3 live coin prices (GET, no body) */   /* r141 read-only Polygon verifier (GET only, checked below) */
 });
 
 test('secrets: no keys, tokens, URLs with credentials or private hosts hard-coded; .env is ignored', () => {

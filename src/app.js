@@ -7,6 +7,7 @@ import { createTokLive } from './tok-live.js';
 import { createTokMeta } from './tok-meta.js';
 import { createStocks, STOCKS } from './stocks.js';
 import { createPulseActivity } from './pulse-act.js';
+import { createPulseHist } from './pulse-hist.js';
 import { createHlInfo } from './hl-info.js';
 import { createPulseTrader } from './pulse-trader.js';
 import { createPulseQueue, createPgPulseStore, createMemoryPulseStore, fromActivity } from './pulse-queue.js';
@@ -210,6 +211,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     onPublish: posts => { try { tokLiveRef.v && tokLiveRef.v.broadcastPosts(posts); } catch {} } }) : null;
   /* r224 Pulse activity (perps / stocks / predictions big trades). PULSE_ACT=0 turns it off. */
   const hlInfoFail = { n: 0, last: null };
+  const pulseHist = process.env.PULSE_HIST !== '0' ? createPulseHist({ db, now, setIntervalImpl, clearIntervalImpl, log }) : null;
   const pulseAct = WebSocketClient && process.env.PULSE_ACT !== '0' ? createPulseActivity({ minPerp: Number(process.env.PULSE_MIN_PERP) || 10000, minStock: Number(process.env.PULSE_MIN_STOCK) || 2500, minPm: Number(process.env.PULSE_MIN_PM) || 2500, WebSocketImpl: WebSocketClient, fetchImpl: pmFetchImpl || viewFetchImpl, hlInfoFailRef: () => ({ ...hlInfoFail }), hlInfo: createHlInfo({ fetchImpl: pmFetchImpl || viewFetchImpl, fallbackUrl: /^https:\/\//.test(process.env.HL_INFO_FALLBACK || '') ? process.env.HL_INFO_FALLBACK : '', onFail: m => { hlInfoFail.n++; hlInfoFail.last = m; } }), now, log,
     setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl,
     ...(pulseQueue ? { onTrade: (it, view) => { const ev = fromActivity(it, view); if (ev) pulseQueue.enqueue(ev); } } : {}),
@@ -245,6 +247,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     },
     /* PROTECTED (bearer token, disabled when STATUS_TOKEN is unset): the detailed operational view. */
     pulseTraderApi: pulseTrader ? async q => pulseTrader.get(q.get('addr'), q.get('venue')) : null,
+    pulseHistApi: pulseHist ? async q => { try { return [200, { ok: true, items: await pulseHist.page({ before: q.get('before'), limit: Number(q.get('limit')) || 100 }) }]; } catch (e) { return [200, { ok: true, items: [] }]; } } : null,
     pulseApi: pulseAct ? async q => { const since = Math.max(0, Number(q.get('since')) || 0); return [200, { ok: true, at: now(), items: pulseAct.list({ since, limit: 700 }) }]   /* r235: a perp is shown only with its verified position action. r248: unverified perps are now sent too (without an action); the client drops them unless its own Hyperliquid lookup verifies them, because this server's IP is rate-limited */; } : null,
     solBalanceApi: ledgerRpc ? (() => { const c = new Map(); return async q => {
       const w = String(q.get('w') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
@@ -307,7 +310,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   const wss = new WebSocketServer({ noServer: true, maxPayload: cfg.ws.maxPayload });
   /* r158: Discover token list live prices (src/tok-live.js) on its own path; TOK_LIVE=0 turns it off */
   const tokLive = WebSocketClient && process.env.TOK_LIVE !== '0' ? createTokLive({ WebSocketImpl: WebSocketClient, ...(tokLiveUrls ? { urls: tokLiveUrls } : {}),
-    upstreams: String(process.env.TOK_LIVE_UPSTREAMS || 'pumpapi').split(',').map(x => x.trim()), now, setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl, log, metrics, record: process.env.TOK_RECORD !== '0', pulseQueue }) : null;
+    upstreams: String(process.env.TOK_LIVE_UPSTREAMS || 'pumpapi').split(',').map(x => x.trim()), now, setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl, log, metrics, record: process.env.TOK_RECORD !== '0', pulseQueue, onBig: r => { try { pulseHist.record('tk:' + r.sig, 'token', r.at * 1000, r); } catch {} } }) : null;
   tokLiveRef.v = tokLive;
   /* r200: look up each new launch's picture right away (its metadata uri is in the launch itself) and push it to the New tab */
   if (tokLive && tokLive.onNew) tokLive.onNew(toks => { const ms = toks.map(x => x.mint); if (!ms.length) return;
@@ -375,6 +378,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     await new Promise(r => server.listen(port, host, r));
     if (tokLive) tokLive.start();
     if (pulseAct) pulseAct.start();
+    if (pulseHist) { pulseHist.start(); setIntervalImpl(() => { try { for (const i of pulseAct ? pulseAct.list({ limit: 1500 }) : []) pulseHist.record(i.id, i.kind, i.at, i, i.act ? 2 : 1); } catch {} }, 8000).unref?.(); }
     if (ledgerSync && !ledgerTimer) { ledgerTimer = setIntervalImpl(() => { /* r282 up to 2 wallets at once, a tick every 6 s (was one wallet per 20 s); a wallet that stopped at its per-run limit goes back in the queue until its history is fully indexed */
       if (ledgerActive >= 2) return; const w = ledgerQueue.values().next().value; if (!w) return; ledgerQueue.delete(w); ledgerActive++;
       ledgerSync.run(w).then(r => { if (r && r.status === 'partial' && ledgerQueue.size < 200) ledgerQueue.add(w); }).catch(() => {}).finally(() => { ledgerActive--; }); }, 6000); if (ledgerTimer && ledgerTimer.unref) ledgerTimer.unref(); }
@@ -391,7 +395,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   async function shutdown() {
     if (shuttingDown) return; shuttingDown = true;
     timers.forEach(t => clearIntervalImpl(t)); if (initTimer) clearTimeoutImpl(initTimer);
-    await recorder.stop().catch(() => {}); await view.stopLeader().catch(() => {}); try { hlWs && hlWs.stop(); } catch {} try { tokLive && tokLive.stop(); } catch {} try { pulseAct && pulseAct.stop(); } catch {} try { pulseQueue && pulseQueue.stop(); } catch {} if (ledgerTimer) clearIntervalImpl(ledgerTimer); try { stocks.stop(); } catch {} if (liveTimer) clearIntervalImpl(liveTimer);
+    await recorder.stop().catch(() => {}); await view.stopLeader().catch(() => {}); try { hlWs && hlWs.stop(); } catch {} try { tokLive && tokLive.stop(); } catch {} try { pulseAct && pulseAct.stop(); } catch {} try { pulseHist && (pulseHist.stop(), await pulseHist.flush()); } catch {} try { pulseQueue && pulseQueue.stop(); } catch {} if (ledgerTimer) clearIntervalImpl(ledgerTimer); try { stocks.stop(); } catch {} if (liveTimer) clearIntervalImpl(liveTimer);
     hub.closeAll();
     await new Promise(r => server.close(() => r()));
     await db.close().catch(() => {}); if (ledgerDb) await ledgerDb.close().catch(() => {}); if (readerDb) await readerDb.close().catch(() => {});

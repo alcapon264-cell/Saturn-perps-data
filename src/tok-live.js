@@ -25,7 +25,7 @@ const pos = v => { const n = typeof v === 'string' ? Number(v) : v; return typeo
 
 export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpportal'], urls = {}, now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout,
   setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, log = () => {}, metrics = null, maxPerClient = 40, maxMints = 3000, coalesceMs = 250,
-  graceMs = 30000, silentMs = 90000, statsMs = 60000, record = false, pulsePolicy = null, pulseQueue = null, recWallets = 20000, recPerWallet = 100, recMints = 40000, recTotal = 80000, pxPerMint = 3600, pxTotal = 250000 } = {}) {
+  graceMs = 30000, silentMs = 90000, statsMs = 60000, record = false, pulsePolicy = null, pulseQueue = null, onBig = null, recWallets = 20000, recPerWallet = 100, recMints = 40000, recTotal = 80000, pxPerMint = 3600, pxTotal = 250000 } = {}) {
   const inc = n => { try { metrics?.inc(n); } catch {} };
   const U = upstreams.filter(k => k === 'pumpapi' || k === 'pumpportal').map(kind => ({ kind, url: kind === 'pumpapi' ? (urls.pumpapi || PUMPAPI_URL) : (urls.pumpportal || PUMPPORTAL_URL),
     ws: null, open: false, retry: 1000, rt: null, lastMsg: 0, opens: 0, msgs: 0, matched: 0, subscribed: new Set(), lastErr: null }));
@@ -254,7 +254,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
       lastPx.set(j.mint, { p, at: now() }); if (lastPx.size > 5000) lastPx.delete(lastPx.keys().next().value);
       const isBig = big && !!side && sol >= BIG_STORE_MIN;
       if (sig) { const rec = { type: 'trade', mint: j.mint, sig, w, side, sol, tok, p, at: ts, src: u.kind, name: clean(j.name), symbol: clean(j.symbol), mcUsd: pos(j.marketCapUsd) };
-        if (isBig) { rec.big = true; BIG.push(rec); if (BIG.length > 1500) BIG.shift(); if (sol >= 3) { BIG5.push(rec); if (BIG5.length > 1500) BIG5.shift(); } }
+        if (isBig) { rec.big = true; if (onBig) onBig(rec); BIG.push(rec); if (BIG.length > 1500) BIG.shift(); if (sol >= 3) { BIG5.push(rec); if (BIG5.length > 1500) BIG5.shift(); } }
         const msg = JSON.stringify(rec); const t = now();
         for (const [ws, c] of clients) { if (!c.trades || !(c.mints.has(j.mint) || (w && c.wallets.has(w)) || (isBig && c.bigMin > 0 && sol >= c.bigMin))) continue; if (ws.readyState !== 1) continue;
           if (t - c.tw > 1000) { c.tw = t; c.tn = 0; } if (++c.tn > 30) { inc('tok_trade_rate_drop'); continue; }
