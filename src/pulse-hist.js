@@ -1,5 +1,5 @@
 /* r249 Pulse history store. Rows are buffered in memory and written in batches; page() reads older rows for the "load more" scroll. Read-only market data. */
-export function createPulseHist({ db, now = Date.now, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, log = () => {}, keepMs = 30 * 86400000 } = {}) {
+export function createPulseHist({ db, now = Date.now, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, log = () => {}, keepMs = 3 * 86400000 } = {}) {
   const buf = new Map();      /* id -> row waiting to be written */
   const seen = new Map();     /* id -> 1 plain / 2 enriched (already written) */
   let t1 = null, t2 = null, busy = false;
