@@ -114,7 +114,7 @@ export function createPulseActivity({ WebSocketImpl = null, fetchImpl = globalTh
     while (queue.length && now() - queue[0].at > 900000) queue.shift();
     if (hlInfo && typeof hlInfo.cooling === 'function' && hlInfo.cooling()) return;   /* Hyperliquid just rate-limited this server: wait, keep the queue */
     const it = queue.sort((a, b) => b.usd - a.usd).shift(); if (!it) return;
-    const r = await post({ type: 'userFills', user: it.who });
+    const r = await post({ type: 'userFillsByTime', user: it.who, startTime: Math.max(0, Math.floor(it.at) - 120000), endTime: Math.floor(it.at) + 120000 });   /* r2xx: the fill's own minute, so a busy account (more than 2000 newer fills) no longer fails with "fill not in userFills" */
     const fills = r && r.payload && Array.isArray(r.payload.data) ? r.payload.data : null;
     if (!fills) { stats.lastErr = 'userFills ' + (r ? JSON.stringify(r).slice(0, 120) : 'no answer'); it.tries = (it.tries || 0) + 1; if (it.tries < 5 && queue.length < 150) queue.push(it); else stats.enrichFail++; return; }   /* no answer is retried, not dropped */
     const mine = fills.filter(f => f && f.hash === it.hash && f.coin === it.coin);
