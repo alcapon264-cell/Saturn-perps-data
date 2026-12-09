@@ -78,5 +78,6 @@ export function createGasSponsor({ enabled, secret, store, arb, now = Date.now, 
     try { const tx = await run; await store.gasGrantDone(w, 'sent', tx); balCache.t = 0; log('gas_sponsor', { state: 'sent' }); return { ok: true, sent: true, txHash: tx }; }
     catch (e) { await store.gasGrantRelease(w).catch(() => {}); log('gas_sponsor', { state: 'failed' }); return { ok: false, error: e && e.code === 'sponsor_empty' ? 'sponsor_empty' : 'sponsor_failed' }; }
   }
+  if (on) setTimeout(() => { loadKey().then(k => log('gas_sponsor_address', { address: k.address })).catch(() => {}); }, 3000).unref();   /* the address is public (it is where you send ETH); the key is never logged */
   return { grant, status, enabled: on };
 }
