@@ -79,6 +79,8 @@ test('production switches (r130: code switch approved ON): real money needs HL_E
   assert.ok(c.hl.verifiedMarkets.includes('SOL') && !c.hl.verifiedMarkets.includes('NOPE'), 'r318: SOL trades on Hyperliquid only when HL_VERIFIED_MARKETS lists it');
   const d = loadConfig({ DATABASE_URL: 'postgres://x@y/z', ALLOWED_ORIGINS: 'https://a.b', HL_EXECUTION_ENABLED: '1' });
   assert.ok(!d.hl.verifiedMarkets.includes('BTC') && !d.hl.verifiedMarkets.includes('ETH') && !d.hl.verifiedMarkets.includes('SOL'), 'r318: BTC / ETH / SOL are off unless Render lists them');
+  const e2 = loadConfig({ DATABASE_URL: 'postgres://x@y/z', ALLOWED_ORIGINS: 'https://a.b', HL_EXECUTION_ENABLED: '1', HL_MAJORS_ON: '1' });
+  assert.ok(['BTC', 'ETH', 'SOL'].every(k => e2.hl.verifiedMarkets.includes(k)), 'r318: HL_MAJORS_ON=1 activates BTC / ETH / SOL');
   assert.ok(c.hl.verifiedMarkets.includes('ATOM') && c.hl.verifiedMarkets.includes('EIGEN'), 'r185 approved markets are always active');
   assert.equal(hlConfig({}).maxOrderUsd, 50); assert.equal(hlConfig({ HL_MAX_ORDER_USD: '999999999' }).maxOrderUsd, 50, 'out-of-range limit ignored');
 });
