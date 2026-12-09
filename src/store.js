@@ -138,6 +138,14 @@ export function createStore(db, { tableSet = 'jlp', source = SOURCE } = {}) {
       try { const r = await db.query("UPDATE perps_hl_funding SET state = 'credited', ledger_hash = $2, credited_at = now() WHERE tx_hash = $1 AND state = 'pending' RETURNING tx_hash", [tx_hash, ledger_hash]); return r.rows.length === 1; }
       catch (e) { if (/duplicate key/i.test(String(e && e.message))) return false; throw e; }
     },
+    /* ---- r320 gas sponsor (migration 012) ---- */
+    async gasKeyGet() { const r = await db.query('SELECT address, enc FROM perps_gas_key WHERE id = 1'); return r.rows[0] || null; },
+    async gasKeyInit(address, enc) { await db.query('INSERT INTO perps_gas_key(id,address,enc) VALUES (1,$1,$2) ON CONFLICT (id) DO NOTHING', [address, enc]); },
+    async gasGrantCount24h() { const r = await db.query("SELECT count(*)::int AS n FROM perps_gas_grants WHERE created_at > now() - interval '24 hours'"); return r.rows[0].n; },
+    async gasGrantClaim(wallet, wei) { const r = await db.query("INSERT INTO perps_gas_grants(wallet,wei) VALUES ($1,$2) ON CONFLICT (wallet) DO NOTHING RETURNING wallet", [wallet, wei]); return r.rows.length === 1; },
+    async gasGrantGet(wallet) { const r = await db.query('SELECT state, tx_hash FROM perps_gas_grants WHERE wallet = $1', [wallet]); return r.rows[0] || null; },
+    async gasGrantDone(wallet, state, tx) { await db.query('UPDATE perps_gas_grants SET state = $2, tx_hash = $3 WHERE wallet = $1', [wallet, state, tx]); },
+    async gasGrantRelease(wallet) { await db.query("DELETE FROM perps_gas_grants WHERE wallet = $1 AND state <> 'sent'", [wallet]); },
     async hlPurge(olderThanMs) {
       const r = await db.query('DELETE FROM perps_hl_requests WHERE created_at < to_timestamp($1) RETURNING 1', [ts(olderThanMs)]);
       return r.rows.length;

@@ -36,6 +36,7 @@ const VIEW_MARKET_TABLE = new Proxy({}, { get: (_, k) => (typeof k === 'string' 
   getOwnPropertyDescriptor: (_, k) => (typeof k === 'string' && pick(k) !== undefined ? { enumerable: true, configurable: true, value: pick(k) } : undefined),
   set: () => false, deleteProperty: () => false, defineProperty: () => false });
 import * as H from './vendor/hlsign.mjs';
+import { createGasSponsor } from './gas-sponsor.js';
 import { SATURN_PERPS_FEE, hlBuilder, feeFor } from './fee-policy.js';
 
 export const HL_EXECUTE_VERIFIED = true;   /* r130: owner approved real-money activation on 2026-11-18 (all 8 markets). Still needs HL_EXECUTION_ENABLED=1 + HL_VERIFIED_MARKETS on Render */
@@ -67,6 +68,7 @@ export function hlConfig(env) {
     maxOrderUsd: num(env.HL_MAX_ORDER_USD, 50, 10, 100000), maxLeverage: num(env.HL_MAX_LEVERAGE, 10, 1, 50),
     maxSlippageBps: num(env.HL_MAX_SLIPPAGE_BPS, 300, 10, 1000), limitBandPct: 20, maxWithdrawUsd: num(env.HL_MAX_WITHDRAW_USD, 1000, 2, 1000000),
     agentMaxDays: 30, nonceSkewPastMs: 10 * 60000, nonceSkewFutureMs: 60000, maxBody: 8192, arbRpc: /^https:\/\/[^\s]+$/.test(String(env.ARB_RPC_URL || '')) ? String(env.ARB_RPC_URL) : DEFAULT_ARB_RPC,
+    gasSponsor: /^1$/.test(String(env.GAS_SPONSOR || '')), gasSecret: String(env.GAS_SPONSOR_SECRET || env.GATEWAY_TICKET_SECRET || ''), gasWei: String(num(env.GAS_SPONSOR_WEI, 30000000000000, 1000000000000, 1000000000000000)), gasDailyMax: num(env.GAS_SPONSOR_DAILY_MAX, 60, 1, 2000),
     perMinIp: 30, perMinUser: 20, ordersPerMinUser: 8, upstreamPerMin: 120 };
 }
 
@@ -353,6 +355,7 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
       const j = await r.json(); if (j.error) throw new Error('rpc'); return j.result; } finally { clearTimeout(tm); }
   }
   const pad32 = a => a.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+  const sponsor = createGasSponsor({ enabled: C.gasSponsor, secret: C.gasSecret, store, arb, now, wei: BigInt(C.gasWei), dailyMax: C.gasDailyMax, minUsdc: ARB.minDeposit, log });
   async function walletArb(user) {
     const [u, e] = await Promise.all([arb('eth_call', [{ to: ARB.usdc, data: '0x70a08231' + pad32(user) }, 'latest']), arb('eth_getBalance', [user, 'latest'])]);
     return { usdc: Number(BigInt(u || '0x0')) / 1e6, eth: Number(BigInt(e || '0x0')) / 1e18 };
@@ -415,7 +418,7 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
         if (limiter(ip + '|hl-cfg', 60)) return [429, { ok: false, error: 'rate_limited' }];
         return [200, { ok: true, network: 'hyperliquid-mainnet', api: HL_API, executionEnabled: C.enabled, executionRequested: C.requested, codeVerified: HL_EXECUTE_VERIFIED,
           verifiedMarkets: C.verifiedMarkets, saturnFee: await (async () => { const fs = await feeState(), p = feeFor('hyperliquid'); return { bps: p.bps, rate: p.rate, percent: p.percent, mechanism: p.mechanism, builder: C.feeWallet, builderTenthsBp: SATURN_PERPS_FEE.hlBuilderTenthsBp, collecting: fs.collecting, reason: fs.reason }; })(), limits: { maxOrderUsd: C.maxOrderUsd, maxLeverage: C.maxLeverage, maxSlippageBps: C.maxSlippageBps, limitBandPct: C.limitBandPct, maxWithdrawUsd: C.maxWithdrawUsd, agentMaxDays: C.agentMaxDays },
-          bridge: { chainId: 42161, usdc: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', bridge2: '0x2Df1c51E09aECF9cacB7bc98cB1742757f163dF7', minDepositUsd: 5, withdrawFeeUsd: 1 } }];
+          gasSponsor: await sponsor.status(), bridge: { chainId: 42161, usdc: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', bridge2: '0x2Df1c51E09aECF9cacB7bc98cB1742757f163dF7', minDepositUsd: 5, withdrawFeeUsd: 1 } }];
       }
       if (path === '/v1/perps/hl/markets' && req.method === 'GET') {
         if (limiter(ip + '|hl-mk', 30)) return [429, { ok: false, error: 'rate_limited' }];
@@ -428,6 +431,14 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
         if (limiter(ip + '|hl-bal', 60) || limiter('hlu:' + user.toLowerCase() + '|bal', 40)) return [429, { ok: false, error: 'rate_limited' }];
         try { return [200, await balance(user.toLowerCase(), market)]; }
         catch (e) { return [503, { ok: false, error: 'balance_unavailable', message: 'Your balance could not be read right now. Nothing is shown until it can be verified.' }]; }
+      }
+      if (path === '/v1/perps/hl/gas' && req.method === 'POST') {
+        if (limiter(ip + '|hl-gas', 6)) return [429, { ok: false, error: 'rate_limited' }];
+        const b = await readBody(req);
+        if (!onlyKeys(b, ['user']) || !ADDR.test(b.user || '')) return [400, { ok: false, error: 'bad_request' }];
+        if (limiter('hlu:' + b.user.toLowerCase() + '|gas', 4)) return [429, { ok: false, error: 'rate_limited' }];
+        const r = await sponsor.grant(b.user);
+        return [r.ok ? 200 : (r.error === 'needs_usdc' || r.error === 'already_used' ? 409 : 503), r];
       }
       if (path === '/v1/perps/hl/funding' && req.method === 'POST') return await registerFunding(req, ip);
       return [404, { ok: false, error: 'not_found' }];

@@ -65,7 +65,12 @@ test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the
   assert.ok(!/signL1Action|signDigest|newPrivateKey|signUserSignedAction|hyperliquid-testnet/.test(hx), 'the relay never signs and never targets testnet');
   assert.match(hx, /export const HL_EXECUTE_VERIFIED = (true|false);/, 'real-money switch in code is an explicit constant (r130: owner approved true)');
   assert.equal(createHash('sha256').update(readFileSync(path.join(root, 'src/vendor/hlsign.mjs'))).digest('hex'), '572220e3e1d3c6a8445dbc9f0c3c3b608b4aefff3b3390fddd65bf4576c0b6c6', 'vendored Hyperliquid crypto is byte-pinned');
-  assert.deepEqual(Object.entries(prod).filter(([f, t]) => /vendor\/hlsign/.test(t)).map(([f]) => f), ['src/hl-exec.js'], 'only the relay imports the vendored crypto');
+  assert.deepEqual(Object.entries(prod).filter(([f, t]) => /vendor\/hlsign/.test(t)).map(([f]) => f).sort(), ['src/gas-sponsor.js', 'src/hl-exec.js'], 'only the relay and the gas sponsor import the vendored crypto');
+  /* r320: the gas sponsor is the ONLY code that signs, and only a plain native-ETH transfer (no calldata) from its own server-held key; it makes no HTTP call itself (the relay's read-only RPC helper is injected) */
+  { const gs = prod['src/gas-sponsor.js'].replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.ok(!/\bfetch\s*\(|fetchImpl|https?\.request|process\.env|console\./.test(gs), 'gas-sponsor makes no HTTP calls, reads no env and never logs');
+    assert.deepEqual([...new Set([...gs.matchAll(/arb\('(eth_\w+)'/g)].map(m => m[1]))].sort(), ['eth_call', 'eth_estimateGas', 'eth_gasPrice', 'eth_getBalance', 'eth_getTransactionCount', 'eth_sendRawTransaction']);
+    assert.match(gs, /num\(value\), Buffer\.alloc\(0\), \[\]\]/, 'the transaction carries no calldata and no access list'); assert.ok(!/signL1Action|signUserSignedAction|typedDataHash/.test(gs), 'it can never sign a Hyperliquid action'); }
   const vs = prod['src/viewsources.js'];
   assert.match(vs, /HL_HOST = 'api\.hyperliquid\.xyz'/); assert.match(vs, /CG_HOST = 'api\.coingecko\.com'/);
   assert.match(vs, /u\.hostname !== HL_HOST\) throw/); assert.match(vs, /u\.hostname !== CG_HOST\) throw/, 'r120 sources have fixed hosts');
@@ -87,6 +92,7 @@ test('outbound: only src/jupiter.js performs HTTP; the recorder is GET-only; the
       .replace(f === 'src/pulse-trader.js' ? /'\/(positions|value|trades)\?user='|'&status=CLOSED&limit=50'|'&limit=50'/g : /^\b$/, '')
       .replace(f === 'src/pm-trade.js' ? /PMX\.bridge \+ '\/deposit'|path === '\/v1\/pm\/x\/bridge-deposit'|\/v1\/pm\/x\/bridge-deposit/g : /^\b$/, '');
     if (!['src/jupiter.js', 'src/gateway.js', 'src/perps-program.js'].includes(f) && !/live-check/.test(f)) assert.ok(!/\/(orders?|positions?|trades?|swap|increase|decrease|close|limit|deposit|withdraw|transfer)\b/i.test(code), f + ' references a trading endpoint outside the gateway');
+    if (f === 'src/gas-sponsor.js') continue;   /* r320: the one signer, pinned by its own assertions above */
     if (f === 'src/vendor/hlsign.mjs') continue;   /* r128 vendored audited crypto (pinned by hash below); the relay uses it only to RECOVER signers */
     assert.ok(!/signTransaction|sendTransaction|Keypair|privateKey|secretKey|mnemonic|wallet\.sign|@solana\/web3|createPrivateKey|crypto\.sign\(|\bsign\(/i.test(code), f + ' touches wallet/signing');
   }
