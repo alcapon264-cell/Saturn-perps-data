@@ -50,10 +50,12 @@ export function createGasSponsor({ enabled, secret, store, arb, now = Date.now, 
     const k = await loadKey(); const v = BigInt(await arb('eth_getBalance', [k.address, 'latest']) || '0x0'); balCache = { t: now(), v }; return v;
   }
   /* public status: only the address and whether it can still pay */
+  let lastSt = '';
+  const note = (k, o) => { const t = k + JSON.stringify(o); if (t !== lastSt) { lastSt = t; log('gas_sponsor_status', { state: k, ...o }); } };   /* logs only when the state changes; never any key */
   async function status() {
     if (!on) return { enabled: false };
-    try { const k = await loadKey(), b = await balance(), left = Number(b / WEI); return { enabled: true, address: k.address, available: left >= 3, topUps: left }; }
-    catch (e) { return { enabled: true, available: false, topUps: 0 }; }
+    try { const k = await loadKey(), b = await balance(), left = Number(b / WEI); note('ok', { wei: b.toString(), topUps: left }); return { enabled: true, address: k.address, available: left >= 3, topUps: left }; }
+    catch (e) { note('error', { why: String((e && e.message) || e).slice(0, 80) }); return { enabled: true, available: false, topUps: 0 }; }
   }
   async function grant(user) {
     if (!on) return { ok: false, error: 'sponsor_off' };
