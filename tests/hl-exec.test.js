@@ -75,8 +75,10 @@ test('production switches (r130: code switch approved ON): real money needs HL_E
   assert.equal(off.hl.enabled, false, 'without the Render setting nothing can trade');
   const c = loadConfig({ DATABASE_URL: 'postgres://x@y/z', ALLOWED_ORIGINS: 'https://a.b', HL_EXECUTION_ENABLED: '1', HL_VERIFIED_MARKETS: 'HYPE,ZEC,SOL,NOPE' });
   assert.equal(c.hl.requested, true); assert.equal(c.hl.enabled, true);
-  assert.deepEqual(c.hl.verifiedMarkets.slice(0, 2), ['HYPE', 'ZEC'], 'listed markets first (SOL / unknown dropped)');
-  assert.ok(!c.hl.verifiedMarkets.includes('SOL') && !c.hl.verifiedMarkets.includes('NOPE'));
+  assert.deepEqual(c.hl.verifiedMarkets.slice(0, 2), ['HYPE', 'ZEC'], 'listed markets first (unknown dropped; r318: SOL / ETH / BTC are valid Hyperliquid markets when listed)');
+  assert.ok(c.hl.verifiedMarkets.includes('SOL') && !c.hl.verifiedMarkets.includes('NOPE'), 'r318: SOL trades on Hyperliquid only when HL_VERIFIED_MARKETS lists it');
+  const d = loadConfig({ DATABASE_URL: 'postgres://x@y/z', ALLOWED_ORIGINS: 'https://a.b', HL_EXECUTION_ENABLED: '1' });
+  assert.ok(!d.hl.verifiedMarkets.includes('BTC') && !d.hl.verifiedMarkets.includes('ETH') && !d.hl.verifiedMarkets.includes('SOL'), 'r318: BTC / ETH / SOL are off unless Render lists them');
   assert.ok(c.hl.verifiedMarkets.includes('ATOM') && c.hl.verifiedMarkets.includes('EIGEN'), 'r185 approved markets are always active');
   assert.equal(hlConfig({}).maxOrderUsd, 50); assert.equal(hlConfig({ HL_MAX_ORDER_USD: '999999999' }).maxOrderUsd, 50, 'out-of-range limit ignored');
 });
@@ -254,7 +256,8 @@ test('r129 unified balance: one number = venue collateral + Saturn Wallet Arbitr
   const x = (await G(S, '/v1/perps/hl/balance?user=' + USER + '&market=SNDK')).body;
   assert.equal(x.venue.direct, 0); assert.equal(x.venue.viaMove, 40); assert.equal(x.available, 60, 'same funds, same total, whichever market');
   assert.equal((await G(S, '/v1/perps/hl/balance?user=nope')).code, 400);
-  assert.equal((await G(S, '/v1/perps/hl/balance?user=' + USER + '&market=SOL')).code, 400, 'Jupiter markets are not accounted here');
+  assert.equal((await G(S, '/v1/perps/hl/balance?user=' + USER + '&market=SOL')).code, 200, 'r318: SOL is accounted as a Hyperliquid market');
+  assert.equal((await G(S, '/v1/perps/hl/balance?user=' + USER + '&market=NOPE')).code, 400, 'unknown markets are refused');
 });
 
 test('r129 unified-account mode uses the single spot USDC balance (no move needed)', opts, async t => {

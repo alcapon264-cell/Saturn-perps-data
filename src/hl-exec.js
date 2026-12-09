@@ -25,7 +25,16 @@
  * transfers only to the user's own address; per-IP / per-user / upstream rate limits; audit row without secrets.
  * An ambiguous upstream result (timeout / network / 5xx) is recorded as 'unknown' and never retried. */
 import { createHash } from 'node:crypto';
-import { VIEW_MARKET_TABLE } from './config.js';
+import { VIEW_MARKET_TABLE as VIEW_TABLE } from './config.js';
+/* r318: BTC / ETH / SOL can also be TRADED on Hyperliquid (main perps). They are NOT view markets (their prices, candles and Jupiter custody are unchanged);
+ * this table only lets the Hyperliquid relay recognise them. Nothing here activates them: a market trades only when it is listed in HL_VERIFIED_MARKETS on Render. */
+const HL_MAJORS = Object.freeze({ BTC: Object.freeze({ dex: '', venueCoins: ['BTC'] }), ETH: Object.freeze({ dex: '', venueCoins: ['ETH'] }), SOL: Object.freeze({ dex: '', venueCoins: ['SOL'] }) });
+/* read lazily (config.js and this file import each other), so the merged table is a read-only view over the two */
+const pick = k => (Object.prototype.hasOwnProperty.call(HL_MAJORS, k) ? HL_MAJORS[k] : VIEW_TABLE[k]);
+const VIEW_MARKET_TABLE = new Proxy({}, { get: (_, k) => (typeof k === 'string' ? pick(k) : undefined), has: (_, k) => typeof k === 'string' && pick(k) !== undefined,
+  ownKeys: () => [...new Set([...Object.keys(VIEW_TABLE), ...Object.keys(HL_MAJORS)])],
+  getOwnPropertyDescriptor: (_, k) => (typeof k === 'string' && pick(k) !== undefined ? { enumerable: true, configurable: true, value: pick(k) } : undefined),
+  set: () => false, deleteProperty: () => false, defineProperty: () => false });
 import * as H from './vendor/hlsign.mjs';
 import { SATURN_PERPS_FEE, hlBuilder, feeFor } from './fee-policy.js';
 
