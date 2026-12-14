@@ -99,7 +99,9 @@ export const VIEW_MARKET_TABLE = Object.freeze({
   PLTR:    Object.freeze({ name: 'Palantir', dex: 'xyz', venueCoins: ['xyz:PLTR'], check: 'oracle', category: 'stock', range: [0.01, 10000000] }),
   MSTR:    Object.freeze({ name: 'Strategy', dex: 'xyz', venueCoins: ['xyz:MSTR'], check: 'oracle', category: 'stock', range: [0.01, 10000000] }),
   AMD:     Object.freeze({ name: 'AMD', dex: 'xyz', venueCoins: ['xyz:AMD'], check: 'oracle', category: 'stock', range: [0.01, 10000000] }),
-  NFLX:    Object.freeze({ name: 'Netflix', dex: 'xyz', venueCoins: ['xyz:NFLX'], check: 'oracle', category: 'stock', range: [0.01, 10000000] })
+  NFLX:    Object.freeze({ name: 'Netflix', dex: 'xyz', venueCoins: ['xyz:NFLX'], check: 'oracle', category: 'stock', range: [0.01, 10000000] }),
+  /* r461 Gold: Trade.xyz commodity perp on Hyperliquid (HIP-3, 25x max). Same venue, fees and checks as the xyz stocks. */
+  GOLD:    Object.freeze({ name: 'Gold', dex: 'xyz', venueCoins: ['xyz:GOLD'], check: 'oracle', category: 'commodity', range: [100, 100000] })
 });
 export const VIEW_KEYS_ALL = Object.freeze(Object.keys(VIEW_MARKET_TABLE));
 function viewList(v) { const t = String(v == null ? '' : v).trim(); if (t === '') return [...VIEW_KEYS_ALL]; if (/^(off|none|false|0)$/i.test(t)) return []; return t.split(',').map(x => x.trim().toUpperCase()).filter(Boolean); }
