@@ -31,7 +31,7 @@ export const MARKET_VENUES = Object.freeze({
   /* r179 */
   DOGE: 'hyperliquid', XRP: 'hyperliquid', SUI: 'hyperliquid', AVAX: 'hyperliquid', LINK: 'hyperliquid', LTC: 'hyperliquid', ADA: 'hyperliquid', TRX: 'hyperliquid', AAVE: 'hyperliquid', ENA: 'hyperliquid', WIF: 'hyperliquid', FARTCOIN: 'hyperliquid', PUMP: 'hyperliquid', TRUMP: 'hyperliquid', PENGU: 'hyperliquid', ARB: 'hyperliquid', APT: 'hyperliquid', DOT: 'hyperliquid', BCH: 'hyperliquid', ONDO: 'hyperliquid', TIA: 'hyperliquid', WLD: 'hyperliquid', UNI: 'hyperliquid', OP: 'hyperliquid', INJ: 'hyperliquid', SEI: 'hyperliquid',
   ATOM: 'hyperliquid', FIL: 'hyperliquid', ETC: 'hyperliquid', XLM: 'hyperliquid', HBAR: 'hyperliquid', ICP: 'hyperliquid', LDO: 'hyperliquid', CRV: 'hyperliquid', TAO: 'hyperliquid', STX: 'hyperliquid', JTO: 'hyperliquid', PYTH: 'hyperliquid', EIGEN: 'hyperliquid',
-  TSLA: 'hyperliquid:xyz', NVDA: 'hyperliquid:xyz', AAPL: 'hyperliquid:xyz', MSFT: 'hyperliquid:xyz', GOOGL: 'hyperliquid:xyz', AMZN: 'hyperliquid:xyz', META: 'hyperliquid:xyz', COIN: 'hyperliquid:xyz', HOOD: 'hyperliquid:xyz', PLTR: 'hyperliquid:xyz', MSTR: 'hyperliquid:xyz', AMD: 'hyperliquid:xyz', NFLX: 'hyperliquid:xyz', GOLD: 'hyperliquid:xyz'
+  TSLA: 'hyperliquid:xyz', NVDA: 'hyperliquid:xyz', AAPL: 'hyperliquid:xyz', MSFT: 'hyperliquid:xyz', GOOGL: 'hyperliquid:xyz', AMZN: 'hyperliquid:xyz', META: 'hyperliquid:xyz', COIN: 'hyperliquid:xyz', HOOD: 'hyperliquid:xyz', PLTR: 'hyperliquid:xyz', MSTR: 'hyperliquid:xyz', AMD: 'hyperliquid:xyz', NFLX: 'hyperliquid:xyz', GOLD: 'hyperliquid:xyz', SILVER: 'hyperliquid:xyz'
 });
 
 /* The rate never depends on the venue. Only the collection mechanism does. */
