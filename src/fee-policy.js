@@ -1,19 +1,19 @@
 /* r131 GLOBAL SATURN PERPS FEE POLICY — the single source of truth for Saturn's platform fee.
  *
- *   0.06% (6 basis points) of FILLED notional, per filled side, on every Perps market, chain and venue.
+ *   0.1% (10 basis points) of FILLED notional, per filled side, on every Perps market, chain and venue.
  *
  * No adapter, venue, market, leverage or order type may define its own Saturn rate: they all call resolve()/feeFor().
- * A venue that is not in VENUE_MECHANISMS (any future integration) still resolves to exactly 6 bps; it only reports that it has
+ * A venue that is not in VENUE_MECHANISMS (any future integration) still resolves to exactly 10 bps; it only reports that it has
  * no collection mechanism yet, so the fee is shown as "not collected" and is never pretended.
  * Venue-native fees, funding, borrow, price impact and network costs are separate and are NOT part of this number.
  * The frontend (index.html, script #saturn-fee-policy) carries the same constants; tests/fee-policy.test.js checks both. */
 
-export const SATURN_PERPS_FEE_BPS = 6;
+export const SATURN_PERPS_FEE_BPS = 10;
 export const SATURN_PERPS_FEE = Object.freeze({
   bps: SATURN_PERPS_FEE_BPS,
-  rate: SATURN_PERPS_FEE_BPS / 10000,          /* 0.0006 */
-  percent: '0.06%',                             /* Hyperliquid approveBuilderFee maxFeeRate string */
-  hlBuilderTenthsBp: SATURN_PERPS_FEE_BPS * 10  /* Hyperliquid builder "f" is in tenths of a basis point -> 60 */
+  rate: SATURN_PERPS_FEE_BPS / 10000,          /* 0.001 */
+  percent: '0.1%',                              /* Hyperliquid approveBuilderFee maxFeeRate string */
+  hlBuilderTenthsBp: SATURN_PERPS_FEE_BPS * 10  /* Hyperliquid builder "f" is in tenths of a basis point -> 100 */
 });
 
 /* how each venue can collect the SAME Saturn fee (never a different rate) */

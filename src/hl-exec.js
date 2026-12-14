@@ -243,7 +243,7 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
         if (!okSide || Math.abs(trig - ref0) / ref0 > 0.9 || !(trig > 0)) throw refuse(400, 'bad_tpsl', (tp ? 'Take profit' : 'Stop loss') + ' price is on the wrong side of the market.');
       }
       return { m, notional: 0, ref: ref0 };
-    }   /* r131: exactly Saturn's builder + 0.06% on every order while the fee is collectable; no other builder ever */
+    }   /* r131: exactly Saturn's builder + 0.1% on every order while the fee is collectable; no other builder ever */
     if (fs.collecting) { if (!a.builder || a.builder.b !== fs.want.b || a.builder.f !== fs.want.f) throw refuse(400, a.builder ? 'saturn_fee_mismatch' : 'saturn_fee_required', 'Orders must carry Saturn\'s ' + SATURN_PERPS_FEE.percent + ' platform fee.'); }
     else {
       if (a.builder) throw refuse(400, 'builder_not_allowed', 'Saturn\'s fee is not active, so orders cannot carry a builder fee.');
