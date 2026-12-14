@@ -28,7 +28,9 @@ export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now
     for (const f of rows) { const k = (f.hash || f.oid || f.tid) + '|' + f.coin; let g = by.get(k); if (!g) by.set(k, g = { coin: f.coin, t: num(f.time), pnl: 0, fee: 0, closes: false, notional: 0 }); g.pnl += num(f.closedPnl) || 0; g.fee += num(f.fee) || 0; g.t = Math.max(g.t, num(f.time)); g.notional += (num(f.sz) || 0) * (num(f.px) || 0); if (/^Close|>/.test(f.dir || '') || num(f.closedPnl)) g.closes = true; }
     const gs = [...by.values()].sort((a, b) => a.t - b.t), closes = gs.filter(g => g.closes), net = gs.reduce((a, g) => a + g.pnl - g.fee, 0), wins = closes.filter(g => g.pnl - g.fee > 0).length;
     let run = 0; const curve = gs.map(g => ({ t: g.t, v: (run += g.pnl - g.fee) }));
-    return { windowDays: 30, trades: gs.length, closes: closes.length, wins, winRate: closes.length ? wins / closes.length * 100 : null, realized: gs.length ? net : null, curve: curve.length > 400 ? curve.filter((_, i) => i % Math.ceil(curve.length / 400) === 0) : curve,
+    const isSt = g => g.coin.startsWith('xyz:'), sts = gs.filter(isSt), wk = gs.filter(g => g.t >= t - 7 * DAY), wkc = wk.filter(g => g.closes);
+    const extra = { perpTrades: gs.length - sts.length, stockTrades: sts.length, stockCoins: new Set(sts.map(g => g.coin)).size, stockNotional: sts.reduce((a, g) => a + g.notional, 0), weekCloses: wkc.length, weekNet: wk.reduce((a, g) => a + g.pnl - g.fee, 0) };
+    return { ...extra, windowDays: 30, trades: gs.length, closes: closes.length, wins, winRate: closes.length ? wins / closes.length * 100 : null, realized: gs.length ? net : null, curve: curve.length > 400 ? curve.filter((_, i) => i % Math.ceil(curve.length / 400) === 0) : curve,
       recent: closes.slice(-12).reverse().map(g => ({ sym: clean(g.coin.replace(/^xyz:/, ''), 24), stock: g.coin.startsWith('xyz:'), at: g.t, usd: g.pnl - g.fee, notional: g.notional })),
       covers: rows.length >= 2000 ? 'last 2,000 fills' : 'last 30 days' };
   }
@@ -47,7 +49,7 @@ export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now
     /* r291 the exchange's own /value answer is missing: use the value of the open positions it returned (labelled as such), never a guess */
     if (v === null && op.length && op.every(p => p.value !== null)) { v = op.reduce((a, p) => a + p.value, 0); balanceFrom = 'positions'; }
     return { ok: true, venue: 'polymarket', addr, balance: v, balanceFrom, openPnl: op.length && op.every(p => p.pnl !== null) ? op.reduce((a, p) => a + p.pnl, 0) : null, positions: op,
-      stats: closed === null ? null : { windowDays: null, trades: cl.length, closes: cl.length, wins: cl.filter(x => x.pnl > 0).length, winRate: cl.length ? cl.filter(x => x.pnl > 0).length / cl.length * 100 : null, realized: cl.length ? cl.reduce((a, x) => a + x.pnl, 0) : null, curve: [], recent: cl.slice(0, 12), covers: 'closed positions on record' }, at: now() };
+      stats: closed === null ? null : { perfectDay: (() => { const d = new Map(); cl.forEach(x => { if (x.at === null) return; const k = Math.floor((x.at > 1e12 ? x.at / 1000 : x.at) / 86400); const g = d.get(k) || { n: 0, w: 0 }; g.n++; if (x.pnl > 0) g.w++; d.set(k, g); }); return [...d.values()].some(g => g.n >= 3 && g.w === g.n); })(), windowDays: null, trades: cl.length, closes: cl.length, wins: cl.filter(x => x.pnl > 0).length, winRate: cl.length ? cl.filter(x => x.pnl > 0).length / cl.length * 100 : null, realized: cl.length ? cl.reduce((a, x) => a + x.pnl, 0) : null, curve: [], recent: cl.slice(0, 12), covers: 'closed positions on record' }, at: now() };
   }
   async function get(addr, venue) {
     if (!ADDR.test(addr || '') || (venue !== 'hl' && venue !== 'pm')) return [400, { ok: false, error: 'bad_request' }];
