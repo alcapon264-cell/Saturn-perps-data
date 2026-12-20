@@ -71,7 +71,7 @@ jobs:
 
       - name: Upload the report (also when a check failed)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ws-live-check-${{ github.run_id }}
           path: ws-live-check.json
