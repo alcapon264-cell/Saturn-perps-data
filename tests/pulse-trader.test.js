@@ -33,3 +33,21 @@ test('Polymarket trader: value, open positions with their own P&L, closed positi
   const T = createPulseTrader({ fetchImpl: f, now: () => NOW }); const [code, r] = await T.get(A, 'pm'); assert.equal(code, 200);
   assert.equal(r.balance, 321.5); assert.equal(r.positions.length, 1); assert.equal(r.positions[0].pnl, 10); assert.equal(r.openPnl, 10); assert.equal(r.stats.trades, 2); assert.equal(r.stats.wins, 1); assert.equal(r.stats.realized, 30); assert.equal(r.stats.winRate, 50);
 });
+
+test('Hyperliquid trader: a wallet with 0 in perps but dollars in Spot shows the spot dollars, not a false zero', async () => {
+  const f = async (url, init) => { const b = JSON.parse(init.body);
+    if (b.type === 'clearinghouseState') return J({ marginSummary: { accountValue: '0' }, assetPositions: [] });
+    if (b.type === 'userFills') return J([]);
+    if (b.type === 'spotClearinghouseState') return J({ balances: [{ coin: 'USDC', total: '1234.5' }, { coin: 'PURR', total: '99' }] });
+    throw new Error('unexpected ' + b.type); };
+  const T = createPulseTrader({ fetchImpl: f, now: () => NOW });
+  const [code, r] = await T.get(A, 'hl'); assert.equal(code, 200); assert.equal(r.balance, 1234.5); assert.equal(r.balanceFrom, 'spot'); assert.equal(r.spotUsd, 1234.5);
+});
+test('Hyperliquid trader: spot lookup failing never breaks the profile', async () => {
+  const f = async (url, init) => { const b = JSON.parse(init.body);
+    if (b.type === 'clearinghouseState') return J({ marginSummary: { accountValue: '0' }, assetPositions: [] });
+    if (b.type === 'userFills') return J([]);
+    throw new Error('down'); };
+  const T = createPulseTrader({ fetchImpl: f, now: () => NOW });
+  const [code, r] = await T.get(A, 'hl'); assert.equal(code, 200); assert.equal(r.balance, 0); assert.equal(r.balanceFrom, 'perps');
+});

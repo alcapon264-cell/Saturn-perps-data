@@ -35,9 +35,12 @@ export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now
       covers: rows.length >= 2000 ? 'last 2,000 fills' : 'last 30 days' };
   }
   async function hl(addr) {
-    const [main, xyz, fills] = await Promise.all([hlPost({ type: 'clearinghouseState', user: addr }), hlPost({ type: 'clearinghouseState', user: addr, dex: 'xyz' }).catch(() => null), hlPost({ type: 'userFills', user: addr }).catch(() => null)]);
+    const [main, xyz, fills, spot] = await Promise.all([hlPost({ type: 'clearinghouseState', user: addr }), hlPost({ type: 'clearinghouseState', user: addr, dex: 'xyz' }).catch(() => null), hlPost({ type: 'userFills', user: addr }).catch(() => null), hlPost({ type: 'spotClearinghouseState', user: addr }).catch(() => null)]);
     const ps = [...positions(main, false), ...positions(xyz, true)], t = now(), av = (main && main.marginSummary ? num(main.marginSummary.accountValue) : null), avx = xyz && xyz.marginSummary ? num(xyz.marginSummary.accountValue) : null;
-    return { ok: true, venue: 'hyperliquid', addr, balance: av === null ? null : av + (avx || 0), openPnl: ps.length && ps.every(p => p.pnl !== null) ? ps.reduce((a, p) => a + p.pnl, 0) : null, positions: ps,
+    /* r+ a wallet whose money sits in its Spot account (or that uses a unified account) shows 0 in the perps account: count the dollar-pegged spot coins so the balance is not a false zero */
+    const spotUsd = spot && Array.isArray(spot.balances) ? spot.balances.reduce((a, x) => a + (x && /^(USDC|USDT0|USDH|USDE|USDHL)$/i.test(String(x.coin)) ? (num(x.total) || 0) : 0), 0) : null;
+    const perpsBal = av === null ? null : av + (avx || 0);
+    return { ok: true, venue: 'hyperliquid', addr, spotUsd, balance: perpsBal !== null && perpsBal > 0 ? perpsBal : (spotUsd > 0 ? spotUsd : perpsBal), balanceFrom: perpsBal !== null && perpsBal > 0 ? 'perps' : (spotUsd > 0 ? 'spot' : 'perps'), openPnl: ps.length && ps.every(p => p.pnl !== null) ? ps.reduce((a, p) => a + p.pnl, 0) : null, positions: ps,
       stats: fills ? fillStats(fills, t) : null, at: t };
   }
   async function pm(addr) {
