@@ -69,7 +69,7 @@ jobs:
           NODE
       - name: Upload report (also on failure)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: s2-live-check-${{ github.run_id }}
           path: out/
