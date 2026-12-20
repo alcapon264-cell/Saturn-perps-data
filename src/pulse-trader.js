@@ -31,7 +31,7 @@ export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now
     const isSt = g => g.coin.startsWith('xyz:'), sts = gs.filter(isSt), wk = gs.filter(g => g.t >= t - 7 * DAY), wkc = wk.filter(g => g.closes);
     const extra = { perpTrades: gs.length - sts.length, stockTrades: sts.length, stockCoins: new Set(sts.map(g => g.coin)).size, stockNotional: sts.reduce((a, g) => a + g.notional, 0), weekCloses: wkc.length, weekNet: wk.reduce((a, g) => a + g.pnl - g.fee, 0) };
     return { ...extra, windowDays: 30, trades: gs.length, closes: closes.length, wins, winRate: closes.length ? wins / closes.length * 100 : null, realized: gs.length ? net : null, curve: curve.length > 400 ? curve.filter((_, i) => i % Math.ceil(curve.length / 400) === 0) : curve,
-      recent: closes.slice(-12).reverse().map(g => ({ sym: clean(g.coin.replace(/^xyz:/, ''), 24), stock: g.coin.startsWith('xyz:'), at: g.t, usd: g.pnl - g.fee, notional: g.notional })),
+      recent: closes.slice(-1000).reverse().map(g => ({ sym: clean(g.coin.replace(/^xyz:/, ''), 24), stock: g.coin.startsWith('xyz:'), at: g.t, usd: g.pnl - g.fee, notional: g.notional })),
       covers: rows.length >= 2000 ? 'last 2,000 fills' : 'last 30 days' };
   }
   async function hl(addr) {
