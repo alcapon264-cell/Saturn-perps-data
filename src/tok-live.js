@@ -134,15 +134,15 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
     const t = now(), out = [];
     if (kind === 'new') {
       const warm = warmNow(t);   /* right after a restart every token looks "new": only tokens seen being created count then */
-      for (const [k, r] of ACT) { if (t - r.first > 60000) continue; if (!r.created && (!warm || !(r.firstMcSol > 0 && r.firstMcSol < 32))) continue; out.push(actView(k, r, 2)); }
-      return out.sort((a, b) => b.born - a.born).slice(0, 40);
+      for (const [k, r] of ACT) { if (t - r.first > 600000) continue; if (!r.created && (!warm || !(r.firstMcSol > 0 && r.firstMcSol < 32))) continue; out.push(actView(k, r, 2)); }
+      return out.sort((a, b) => b.born - a.born).slice(0, 80);
     }
     for (const [k, r] of ACT) {
       if (t - r.last > 120000) continue; const v = actView(k, r, 5);
-      if (v.traders < 8 || v.buys < 10 || v.buySol < 2 || !(v.chg > 5) || v.buySol < v.sellSol * 0.8) continue;
+      if (v.traders < 4 || v.buys < 5 || v.buySol < 0.5 || !(v.chg > 0) || v.buySol < v.sellSol * 0.8) continue;
       v.score = v.traders * Math.log1p(v.buySol) * (1 + Math.min(v.chg, 300) / 100) * (t - r.first < 3 * 3600e3 ? 1.3 : 1); out.push(v);
     }
-    return out.sort((a, b) => b.score - a.score).slice(0, 40);
+    return out.sort((a, b) => b.score - a.score).slice(0, 60);
   }
   /* candles for one token, aggregated to tf seconds (1..3600), oldest first, at most 1500 */
   function candles(mint, tf = 1) {
