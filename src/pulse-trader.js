@@ -25,12 +25,13 @@ export function createPulseTrader({ fetchImpl = globalThis.fetch, now = Date.now
   /* fills of one order share a hash; a "trade" is one order, a close is an order that realized P&L */
   function fillStats(fills, t) {
     const from = t - 30 * DAY, rows = (Array.isArray(fills) ? fills : []).filter(f => f && num(f.time) >= from && typeof f.coin === 'string'), by = new Map();
-    for (const f of rows) { const k = (f.hash || f.oid || f.tid) + '|' + f.coin; let g = by.get(k); if (!g) by.set(k, g = { coin: f.coin, t: num(f.time), pnl: 0, fee: 0, closes: false, notional: 0 }); g.pnl += num(f.closedPnl) || 0; g.fee += num(f.fee) || 0; g.t = Math.max(g.t, num(f.time)); g.notional += (num(f.sz) || 0) * (num(f.px) || 0); if (/^Close|>/.test(f.dir || '') || num(f.closedPnl)) g.closes = true; }
+    for (const f of rows) { const k = (f.hash || f.oid || f.tid) + '|' + f.coin; let g = by.get(k); if (!g) by.set(k, g = { coin: f.coin, t: num(f.time), pnl: 0, fee: 0, closes: false, notional: 0, dir: /^[A-Za-z >]{1,24}$/.test(f.dir || '') ? f.dir : '' }); g.pnl += num(f.closedPnl) || 0; g.fee += num(f.fee) || 0; g.t = Math.max(g.t, num(f.time)); g.notional += (num(f.sz) || 0) * (num(f.px) || 0); if (/^Close|>/.test(f.dir || '') || num(f.closedPnl)) g.closes = true; }
     const gs = [...by.values()].sort((a, b) => a.t - b.t), closes = gs.filter(g => g.closes), net = gs.reduce((a, g) => a + g.pnl - g.fee, 0), wins = closes.filter(g => g.pnl - g.fee > 0).length;
     let run = 0; const curve = gs.map(g => ({ t: g.t, v: (run += g.pnl - g.fee) }));
     const isSt = g => g.coin.startsWith('xyz:'), sts = gs.filter(isSt), wk = gs.filter(g => g.t >= t - 7 * DAY), wkc = wk.filter(g => g.closes);
     const extra = { perpTrades: gs.length - sts.length, stockTrades: sts.length, stockCoins: new Set(sts.map(g => g.coin)).size, stockNotional: sts.reduce((a, g) => a + g.notional, 0), weekCloses: wkc.length, weekNet: wk.reduce((a, g) => a + g.pnl - g.fee, 0) };
     return { ...extra, windowDays: 30, trades: gs.length, closes: closes.length, wins, winRate: closes.length ? wins / closes.length * 100 : null, realized: gs.length ? net : null, curve: curve.length > 400 ? curve.filter((_, i) => i % Math.ceil(curve.length / 400) === 0) : curve,
+      orders: gs.slice(-800).reverse().map(g => ({ sym: clean(g.coin.replace(/^xyz:/, ''), 24), stock: g.coin.startsWith('xyz:'), at: g.t, dir: g.dir, notional: g.notional, usd: g.closes ? g.pnl - g.fee : null })),
       recent: closes.slice(-1000).reverse().map(g => ({ sym: clean(g.coin.replace(/^xyz:/, ''), 24), stock: g.coin.startsWith('xyz:'), at: g.t, usd: g.pnl - g.fee, notional: g.notional })),
       covers: rows.length >= 2000 ? 'last 2,000 fills' : 'last 30 days' };
   }
