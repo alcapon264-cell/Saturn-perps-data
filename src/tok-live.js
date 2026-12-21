@@ -115,7 +115,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
     r.last = t; if (mcu > 0) r.mcu = mcu; if (mcs > 0) r.mcs = mcs; if (pu > 0) r.pu = pu;
     if (mcs > 0) { if (!(r.minMcs <= mcs)) r.minMcs = mcs;
       /* r704: the bonding curve completes at ~410 SOL market cap. Seen on the curve (< 380) and then at or past the end = graduated now. */
-      if (!r.gradAt && r.minMcs < 380 && mcs >= GRAD_MCS) { r.gradAt = t; gradNote(mint, r); } }
+      if (!r.gradAt && PUMP.test(mint) && r.minMcs < 380 && mcs >= GRAD_MCS) { r.gradAt = t; gradNote(mint, r); } }
     if (a === 'create') return;
     let b = r.b[r.b.length - 1]; if (!b || b.m !== mi) { b = { m: mi, nb: 0, ns: 0, sb: 0, ss: 0, w: new Set(), mc0: r.mcu || mcu || 0 }; r.b.push(b); if (r.b.length > 10) r.b.shift(); }
     if (a === 'buy') { b.nb++; b.sb += sol; } else { b.ns++; b.ss += sol; }
@@ -139,6 +139,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
   /* r704: Pump.fun bonding curve (constant product, 30 virtual SOL x 1.073B virtual tokens, 793.1M tokens sold on the curve).
    * Progress from the market cap in SOL: virtual tokens left = sqrt(k * 1e9 / mcSol); progress = tokens sold / 793.1M. */
   const BC_K = 30 * 1.073e9, GRAD_MCS = 405;
+  const PUMP = /pump$/;   /* the stream also carries other launchpads (Bags, LetsBonk, Meteora) with different curves: Soon / Graduated are Pump.fun mints only */
   const curvePct = mcs => { if (!(mcs > 0)) return null; const vt = Math.sqrt(BC_K * 1e9 / mcs); return Math.max(0, Math.min(100, (1.073e9 - vt) / 793.1e6 * 100)); };
   const GRAD = new Map();   /* mint -> snapshot when it graduated (last 6 h, at most 300) */
   function gradNote(mint, r) { const v = actView(mint, r, 10); v.gradAt = r.gradAt; v.curve = 100; GRAD.delete(mint); GRAD.set(own(mint), v);
@@ -146,7 +147,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
   function feed(kind) {
     const t = now(), out = [];
     if (kind === 'soon') {   /* about to graduate: on the curve, 60-99.9 %, traded in the last 10 min */
-      for (const [k, r] of ACT) { if (r.gradAt || t - r.last > 600000) continue; const pc = curvePct(r.mcs); if (!(pc >= 60 && pc < 99.9)) continue;
+      for (const [k, r] of ACT) { if (r.gradAt || t - r.last > 600000 || !PUMP.test(k)) continue; const pc = curvePct(r.mcs); if (!(pc >= 60 && pc < 99.9)) continue;
         const v = actView(k, r, 10); if (v.buys + v.sells < 3) continue; v.curve = +pc.toFixed(1); out.push(v); }
       return out.sort((a, b) => b.curve - a.curve).slice(0, 80);
     }

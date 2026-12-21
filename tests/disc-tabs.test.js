@@ -22,13 +22,13 @@ test('r704 always-on stream; Soon = on the curve near the end, highest first; Gr
   const pa = await upstream();
   const T = createTokLive({ WebSocketImpl: WebSocket, urls: { pumpapi: pa.url }, upstreams: ['pumpapi'], statsMs: 3600000, record: true, alwaysOn: true });
   T.start(); assert.ok(await until(() => pa.conns.length === 1), 'connects with nobody watching');
-  const NEAR = id('Nearx'), MID = id('Midxx'), LOW = id('Lowxx'), GR = id('Gradx');
+  const pm = s => id(s, 40) + 'pump', NEAR = pm('Nearx'), MID = pm('Midxx'), LOW = pm('Lowxx'), GR = pm('Gradx'), OTHER = id('Othrx');
   const buy = (m, mcs, k) => pa.send({ mint: m, action: 'buy', txSigner: id('W' + k), signature: SIG(m.slice(0, 4) + k), quoteAmount: 1, marketCapSol: mcs, marketCapUsd: mcs * 150, priceUsd: mcs * 1.5e-7, timestamp: 1 });
   for (let i = 0; i < 4; i++) { buy(NEAR, 330 + i, 'a' + i); buy(MID, 150 + i, 'b' + i); buy(LOW, 40 + i, 'c' + i); }
-  buy(GR, 300, 'd0'); buy(GR, 360, 'd1'); buy(GR, 412, 'd2');
+  buy(OTHER, 330, 'e0'); buy(OTHER, 331, 'e1'); buy(OTHER, 332, 'e2'); buy(GR, 300, 'd0'); buy(GR, 360, 'd1'); buy(GR, 412, 'd2');
   assert.ok(await until(() => T.feed('soon').length === 2 && T.feed('grad').length === 1));
   const s = T.feed('soon'); assert.deepEqual(s.map(x => x.mint), [NEAR, MID]); assert.ok(s[0].curve > 85 && s[0].curve < 100, 'curve % ' + s[0].curve); assert.ok(s[1].curve > 60 && s[1].curve < s[0].curve);
-  assert.equal(T.feed('grad')[0].mint, GR); assert.ok(!T.feed('soon').some(x => x.mint === GR));
+  assert.equal(T.feed('grad')[0].mint, GR); assert.ok(!s.some(x => x.mint === OTHER), 'other launchpads are not in Soon'); assert.ok(!T.feed('soon').some(x => x.mint === GR));
   T.stop(); await pa.close();
 });
 
