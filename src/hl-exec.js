@@ -377,7 +377,7 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
       const mk = market ? (await markets()).find(m => m.market === market) : null;
       const [mode, main, xyz, spot, oo, oox, w, fund] = await Promise.all([info({ type: 'userAbstraction', user }).catch(() => null), info({ type: 'clearinghouseState', user }), info({ type: 'clearinghouseState', user, dex: 'xyz' }).catch(e => (mk && mk.dex === 'xyz') ? Promise.reject(e) : null),
         info({ type: 'spotClearinghouseState', user }).catch(() => null), info({ type: 'frontendOpenOrders', user }).catch(() => []), info({ type: 'frontendOpenOrders', user, dex: 'xyz' }).catch(() => []),
-        walletArb(user).catch(() => null), reconcile(user)]);
+        walletArb(user).catch(() => null), Promise.race([reconcile(user), new Promise((_, rj) => setTimeout(() => rj(new Error('db_timeout')), 2000))]).catch(() => null)]);   /* r712: database down -> balance still shows; only pending deposits are unknown */
       const n = v => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
       const side = cs => ({ accountValue: n(cs && cs.marginSummary && cs.marginSummary.accountValue), withdrawable: n(cs && cs.withdrawable), marginUsed: n(cs && cs.marginSummary && cs.marginSummary.totalMarginUsed) });
       const unified = mode === 'unifiedAccount' || mode === 'portfolioMargin';
@@ -386,12 +386,12 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
       const orderNotional = [...(Array.isArray(oo) ? oo : []), ...(Array.isArray(oox) ? oox : [])].filter(o => o && !o.reduceOnly).reduce((s, o) => s + n(o.sz) * n(o.limitPx), 0);
       const venueDirect = unified ? spotFree : dex === 'xyz' ? X.withdrawable : M.withdrawable;   /* usable on this venue right now */
       const venueMove = !unified && dex === 'xyz' ? M.withdrawable : 0;                            /* main Hyperliquid balance that needs an internal move to Trade.xyz */
-      const pending = fund.filter(x => x.state === 'pending').reduce((s, x) => s + x.amount, 0);
+      const fundOk = Array.isArray(fund), fl = fundOk ? fund : [], pending = fl.filter(x => x.state === 'pending').reduce((s, x) => s + x.amount, 0);
       const walletUsable = w && w.usdc >= ARB.minDeposit && w.eth > 0 ? w.usdc : 0;                 /* Saturn Wallet USDC on Arbitrum that can be funded (min 5, needs ETH gas) */
       return { ok: true, user, market: market || null, dex, mode: mode || 'unknown', unified,
         wallet: w ? { arbitrumUsdc: w.usdc, arbitrumEth: w.eth, usable: walletUsable, reason: !w ? 'unreadable' : w.usdc < ARB.minDeposit ? (w.usdc > 0 ? 'below_min_deposit' : 'none') : w.eth > 0 ? null : 'no_gas' } : { arbitrumUsdc: null, arbitrumEth: null, usable: 0, reason: 'unreadable' },
         venue: { main: M, xyz: X, spotFree, direct: venueDirect, viaMove: venueMove, committed: unified ? M.marginUsed + X.marginUsed : (dex === 'xyz' ? X.marginUsed : M.marginUsed), openOrderNotional: orderNotional },
-        pending: { usd: pending, transfers: fund.filter(x => x.state === 'pending').map(x => ({ txHash: x.tx_hash, amount: x.amount })) },
+        pending: { usd: pending, known: fundOk, transfers: fl.filter(x => x.state === 'pending').map(x => ({ txHash: x.tx_hash, amount: x.amount })) },
         available: +(venueDirect + venueMove + walletUsable).toFixed(6),
         note: 'available = venue collateral usable now + Hyperliquid balance movable to this venue + Saturn Wallet USDC on Arbitrum (>=5, with gas). Pending transfers, open-order holds and position margin are excluded.' };
     }, 90000);   /* r193: last good balance kept up to 90 s */

@@ -351,3 +351,14 @@ test('r131 fee not collectable: no wallet -> no builder allowed, honest config; 
   assert.equal((await U.call(l1(order({ c: '0x' + '22'.repeat(16) }), U.now()))).body.error, 'fee_wallet_unfunded');
   const close = await U.call(l1(order({ r: true, c: '0x' + '23'.repeat(16) }), U.now() + 3)); assert.equal(close.code, 200, 'users can always exit');
 });
+
+test('r712 database down: the balance still shows (pending deposits marked unknown) instead of "could not be read"', opts, async t => {
+  const S = await setup(t, { hl: { acct: { mode: 'disabled', main: 50, xyz: 0, used: 10 }, wallet: { usdc: 20, eth: 0.001 } } });
+  S.e.parts.store.hlFundingList = async () => { throw new Error('ECONNREFUSED'); };
+  const r = await G(S, '/v1/perps/hl/balance?user=' + USER + '&market=HYPE');
+  assert.equal(r.code, 200); assert.equal(r.body.available, 60); assert.equal(r.body.pending.known, false); assert.equal(r.body.pending.usd, 0);
+  S.e.parts.store.hlFundingList = () => new Promise(() => {});   /* hangs forever */
+  S.e.clock.t += 5000;
+  const h = await G(S, '/v1/perps/hl/balance?user=' + USER + '&market=SNDK');
+  assert.equal(h.code, 200); assert.equal(h.body.available, 60);
+});
