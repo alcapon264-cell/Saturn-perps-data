@@ -23,9 +23,12 @@ const BIG_STORE_MIN = 0.5;   /* r227: trades (buys AND sells) of >= 0.5 SOL on A
 const clean = v => typeof v === 'string' ? v.replace(/[\u0000-\u001f<>]/g, '').slice(0, 32) : null;
 const pos = v => { const n = typeof v === 'string' ? Number(v) : v; return typeof n === 'number' && Number.isFinite(n) && n > 0 && n < 1e15 ? n : null; };
 
+/* r-mem: smaller in-memory budgets for the 512 MB Render plan (were 20000 wallets / 40000 mints / 80000 trades / 250000 price points).
+ * Raise them with these env vars after moving to a bigger plan. */
+const envN = (k, d) => { const v = Number(process.env[k]); return Number.isFinite(v) && v > 0 ? Math.floor(v) : d; };
 export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpportal'], urls = {}, now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout,
   setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, log = () => {}, metrics = null, maxPerClient = 40, maxMints = 3000, coalesceMs = 250,
-  graceMs = 30000, silentMs = 90000, statsMs = 60000, record = false, pulsePolicy = null, pulseQueue = null, onBig = null, recWallets = 20000, recPerWallet = 100, recMints = 40000, recTotal = 80000, pxPerMint = 3600, pxTotal = 250000 } = {}) {
+  graceMs = 30000, silentMs = 90000, statsMs = 60000, record = false, pulsePolicy = null, pulseQueue = null, onBig = null, recWallets = envN('TOK_REC_WALLETS', 8000), recPerWallet = 100, recMints = envN('TOK_REC_MINTS', 15000), recTotal = envN('TOK_REC_TOTAL', 30000), pxPerMint = 3600, pxTotal = envN('TOK_PX_TOTAL', 100000) } = {}) {
   const inc = n => { try { metrics?.inc(n); } catch {} };
   const U = upstreams.filter(k => k === 'pumpapi' || k === 'pumpportal').map(kind => ({ kind, url: kind === 'pumpapi' ? (urls.pumpapi || PUMPAPI_URL) : (urls.pumpportal || PUMPPORTAL_URL),
     ws: null, open: false, retry: 1000, rt: null, lastMsg: 0, opens: 0, msgs: 0, matched: 0, subscribed: new Set(), lastErr: null }));

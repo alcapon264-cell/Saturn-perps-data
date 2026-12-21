@@ -1,3 +1,4 @@
+import { registerTrim, sweepMap } from './mem-guard.js';
 /* HTTP API. Market data routes are GET-only. The only routes that accept POST are the Perps gateway routes under /v1/perps/jup/,
  * which are handled entirely by src/gateway.js (and are disabled unless execution is explicitly enabled). No admin endpoint, no user-supplied host/mint/SQL. */
 import { MARKET_KEYS, SOURCE, VIEW_SOURCE } from './config.js';
@@ -9,12 +10,15 @@ const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-cont
 
 export function createHttpHandler({ pulseHistApi = null, cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null, solBalanceApi = null, pulseApi = null, pulseTraderApi = null, ledgerApi = null, championsApi = null }) {
   const cache = new Map(); /* key -> {at, v} ; plus in-flight de-duplication */
-  const inflight = new Map();
+  const inflight = new Map(); let swept = 0;
+  /* r-mem: expired answers are dropped (they used to stay until 500 were stored) */
+  registerTrim(level => sweepMap(cache, now(), { cap: level >= 2 ? 0 : 100 }));
   async function cached(key, ttlMs, fn) {
     const t = now(); const c = cache.get(key);
     if (c && t - c.at < ttlMs) return c.v;
     if (inflight.has(key)) return inflight.get(key);
-    const p = Promise.resolve().then(fn).then(v => { cache.set(key, { at: now(), v }); if (cache.size > 500) cache.delete(cache.keys().next().value); return v; }).finally(() => inflight.delete(key));
+    if (t - swept > 10000) { swept = t; sweepMap(cache, t, { cap: 300 }); }
+    const p = Promise.resolve().then(fn).then(v => { cache.delete(key); cache.set(key, { at: now(), v, ttl: ttlMs }); if (cache.size > 300) cache.delete(cache.keys().next().value); return v; }).finally(() => inflight.delete(key));
     inflight.set(key, p); return p;
   }
 

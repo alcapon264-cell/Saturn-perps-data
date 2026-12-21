@@ -54,7 +54,10 @@ export function createHlWsFeed({ WebSocketImpl, url = HL_WS_URL, sets = [], now 
       c.ctx.set(k, { oraclePx: num(x.oraclePx), prevDayPx: num(x.prevDayPx), midPx: num(x.midPx), markPx: num(x.markPx), dayNtlVlm: num(x.dayNtlVlm), openInterest: num(x.openInterest), at: now() });
       inc('hl_ws_ctx'); return;
     }
-    if (m.channel === 'error') { c.lastErr = String(m.data || 'error').slice(0, 120); inc('hl_ws_server_error'); log('hl-ws: server error', c.dex || 'main', c.lastErr); }
+    if (m.channel === 'error') {
+      /* r-mem: a coin Hyperliquid does not list (old alias such as xyz:SPACEX) is dropped so it is not asked for again on every reconnect */
+      const bad = /Invalid subscription[^{]*(\{.*\})/.exec(String(m.data || '')); if (bad) { try { const sub = JSON.parse(bad[1]); if (sub && sub.coin && c.coins.includes(sub.coin)) { c.coins = c.coins.filter(x => x !== sub.coin); log('hl-ws: dropped unknown coin', sub.coin); return; } } catch {} }
+      c.lastErr = String(m.data || 'error').slice(0, 120); inc('hl_ws_server_error'); log('hl-ws: server error', c.dex || 'main', c.lastErr); }
   }
   function beat() {
     const t = now();

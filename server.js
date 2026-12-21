@@ -4,6 +4,7 @@ import path from 'node:path';
 import { loadConfig, validateConfig } from './src/config.js';
 import { createPgDb } from './src/db.js';
 import { createApp } from './src/app.js';
+import { startMemGuard } from './src/mem-guard.js';
 
 const cfg = loadConfig();
 const errs = validateConfig(cfg);
@@ -22,6 +23,7 @@ const app = createApp({ cfg, db, readerDb, ledgerDb, WebSocketServer, WebSocketC
 app.start().catch(e => { console.error('[saturn-perps-data] startup_failed:', e && e.message); process.exit(1); });
 let stopping = false;
 const stop = () => { if (stopping) return; stopping = true; app.shutdown().finally(() => process.exit(0)); setTimeout(() => process.exit(1), 10000).unref(); };
+startMemGuard({ log: m => console.log('[saturn-perps-data] ' + m) });
 process.on('SIGTERM', stop); process.on('SIGINT', stop);
 
 /* r133 keep-awake: Render's free plan stops this service after 15 min without inbound traffic, so the recorder stops and every chart gets holes.

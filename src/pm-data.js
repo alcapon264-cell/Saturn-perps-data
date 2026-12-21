@@ -1,3 +1,4 @@
+import { registerTrim } from './mem-guard.js';
 /* r137 Saturn Prediction — READ-ONLY Polymarket data service (no keys, no signing, no orders).
  * Sources (all public, official Polymarket APIs):
  *   Gamma   https://gamma-api.polymarket.com   discovery, market metadata (events, markets, public-search)
@@ -138,7 +139,15 @@ export function quoteFromBook(book, usd, feeRate, feeExponent = 1) {
 }
 
 export function createPmData({ fetchImpl = globalThis.fetch, limiter, now = Date.now, timeoutMs = 9000, metrics = null, log = () => {}, maxBodyBytes = 16 * 1024 * 1024, tradingState = null } = {}) {
-  const cache = new Map();
+  const cache = new Map(); let bytes = 0, swept = 0;
+  /* r-mem: Polymarket pages can be several MB each (one was 17.5 MB). Old answers used to stay until 800 were stored, which filled the 512 MB
+   * server. Now: at most 40 MB of answers, expired ones are dropped (kept 5 min past expiry only as a fallback when Polymarket times out). */
+  const BUDGET = 40 * 1024 * 1024, KEEP = 5 * 60000;
+  const drop = k => { const e = cache.get(k); if (e) { bytes -= e.n || 0; cache.delete(k); } };
+  const sweep = (t, budget = BUDGET, keep = KEEP) => { let n = 0;
+    for (const [k, e] of cache) if (t - e.at > (e.ttl || 0) + keep) { drop(k); n++; }
+    while (bytes > budget && cache.size) { drop(cache.keys().next().value); n++; } return n; };
+  registerTrim(level => sweep(now(), level >= 2 ? 0 : BUDGET / 4, level >= 2 ? 0 : 0));
   /* r139/r142 diagnostics: failures log host, path, the (public, key-free) query, HTTP status and a short sanitized body snippet, so the exact
    * Polymarket rejection reason is visible in Render logs. Credential-looking text is redacted; nothing of this reaches the public response. */
   const clean = t => String(t || '').replace(/[\r\n\t]+/g, ' ').replace(/bearer\s+\S+/gi, 'Bearer [redacted]')
@@ -146,6 +155,7 @@ export function createPmData({ fetchImpl = globalThis.fetch, limiter, now = Date
   async function get(base, path, ttl) {
     const u = base + path, k = u, c = cache.get(k), t = now();
     if (c && t - c.at < ttl) return c.v;
+    if (t - swept > 10000) { swept = t; sweep(t); }
     const U = new URL(u), where = { host: U.host, path: U.pathname, query: U.search };
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), timeoutMs);
     try {
@@ -158,8 +168,12 @@ export function createPmData({ fetchImpl = globalThis.fetch, limiter, now = Date
       const txt = await r.text();
       if (txt.length > maxBodyBytes) { const e = new Error('body_too_large'); e.logged = true; log('prediction_upstream_failure', { ...where, status: null, reason: 'body_too_large', bytes: txt.length }); throw e; }
       let v; try { v = JSON.parse(txt); } catch { const e = new Error('bad_json'); e.logged = true; log('prediction_upstream_failure', { ...where, status: r.status, reason: 'bad_json', body: clean(txt.slice(0, 300)) }); throw e; }
-      cache.set(k, { at: t, v }); if (cache.size > 800) cache.delete(cache.keys().next().value); return v;
+      drop(k); cache.set(k, { at: t, v, ttl, n: txt.length * 2 }); bytes += txt.length * 2;
+      while ((bytes > BUDGET || cache.size > 800) && cache.size > 1) drop(cache.keys().next().value);
+      return v;
     } catch (e) {
+      /* r-mem: Polymarket timed out or failed: answer with the last good copy (up to 5 min old) instead of an error */
+      const old = cache.get(k); if (old && t - old.at < (old.ttl || 0) + KEEP && !(e && e.message === 'body_too_large')) { metrics?.inc('pm_stale_served'); return old.v; }
       if (!(e && e.logged)) log('prediction_upstream_failure', { ...where, status: null, reason: e && e.name === 'AbortError' ? 'timeout' : 'network', code: e && e.code || null, name: e && e.name || 'Error' });
       throw e;
     } finally { clearTimeout(timer); }

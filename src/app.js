@@ -1,3 +1,4 @@
+import { registerTrim, sweepMap } from './mem-guard.js';
 /* Wiring. Everything environment-specific is injected so the whole service runs offline in tests. */
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -37,6 +38,7 @@ import { createPmTrade } from './pm-trade.js';
 import { createHlGateway } from './hl-exec.js';
 
 const gtCache = new Map();
+registerTrim(level => sweepMap(gtCache, Date.now(), { cap: level >= 2 ? 0 : 40 }));
 export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl = globalThis.fetch, iconFetchImpl = fetchImpl, viewFetchImpl = fetchImpl, hlFetchImpl = null, pythFetchImpl = null, pmFetchImpl = null, WebSocketServer, WebSocketClient = null, hlWsUrl = undefined, tokLiveUrls = undefined, migrationFiles = [], now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, rand = Math.random, taps = {}, log = (...a) => console.log('[saturn-perps-data]', ...a), jupiterBase } = {}) {
   const metrics = createMetrics();
   const store = createStore(db);
@@ -280,8 +282,8 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
           const r = await viewFetchImpl('https://api.geckoterminal.com/api/v2' + gp, { headers: { accept: 'application/json' } });
           if (r.status === 404) return [404, { ok: false, error: 'not_found' }];
           if (!r.ok) throw new Error('http_' + r.status);
-          const v = await r.json(); gtCache.set(gp, { at: t0, v }); if (gtCache.size > 400) gtCache.delete(gtCache.keys().next().value); return [200, v];
-        } catch { return hit && t0 - hit.at < 10 * 60 * 1000 ? [200, hit.v] : [503, { ok: false, error: 'gt_unavailable' }]; }
+          const v = await r.json(); sweepMap(gtCache, t0, { cap: 150, keep: 5 * 60000 }); gtCache.delete(gp); gtCache.set(gp, { at: t0, v, ttl }); return [200, v];
+        } catch { return hit && t0 - hit.at < 6 * 60 * 1000 ? [200, hit.v] : [503, { ok: false, error: 'gt_unavailable' }]; }
       }
       if (path === '/v1/tok/meta') { const ms = String(q.get('m') || '').split(',').filter(Boolean).slice(0, 50); if (!ms.length) return [400, { ok: false, error: 'no_mints' }]; return [200, { ok: true, ...(await tokMeta.resolve(ms)) }]; }   /* profile data does not depend on the live stream */
       if (path === '/v1/tok/risk') { const r = await tokRisk.request(String(q.get('m') || '')); return r.error ? [400, { ok: false, error: r.error }] : r.unavailable ? [503, { ok: false, error: 'risk_unavailable' }] : [r.ok ? 200 : 502, r.ok ? r : { ok: false, error: 'risk_failed' }]; }
