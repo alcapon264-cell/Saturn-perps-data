@@ -134,7 +134,7 @@ export function loadConfig(env = process.env) {
     port: num(env.PORT, 8080, { min: 1, max: 65535 }),
     databaseUrl: env.DATABASE_URL || '',
     readerDatabaseUrl: env.READER_DATABASE_URL || '',
-    allowedOrigins: new Set(list(env.ALLOWED_ORIGINS)),
+    allowedOrigins: new Set([...list(env.ALLOWED_ORIGINS), ...list(env.ALLOWED_ORIGINS_EXTRA)]), // r738: extra sites (e.g. satn.xyz) without touching the main list
     intervalSec,
     timeoutMs: Math.min(num(env.FETCH_TIMEOUT_MS, 8000, { min: 1000, max: 30000 }), Math.max(1000, intervalSec * 1000 - 1000)),
     maxRps: num(env.MAX_REQUESTS_PER_SEC, 0.25, { min: 0.01, max: 0.5 }), /* hard ceiling 0.5 = the portal's stated keyless limit */
