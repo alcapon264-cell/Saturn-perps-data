@@ -108,8 +108,8 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
     const a = (A_RX.act.exec(s) || [])[1]; if (!a) return;
     const t = now(), mi = Math.floor(t / 60000), sol = Number((SOLV_RX.exec(s) || [])[1]) || 0, mcu = Number((A_RX.mcu.exec(s) || [])[1]) || 0, mcs = Number((A_RX.mcs.exec(s) || [])[1]) || 0, pu = Number((A_RX.pu.exec(s) || [])[1]) || 0;
     let r = ACT.get(mint);
-    if (!r) { if (ACT.size >= ACT_CAP) { let oldK = null, oldT = Infinity; let n = 0; for (const [k, v] of ACT) { if (v.last < oldT) { oldT = v.last; oldK = k; } if (++n > 400) break; } if (oldK) ACT.delete(oldK); }
-      r = { first: t, firstMcSol: mcs || null, created: a === 'create', last: t, mcu: 0, mcs: 0, pu: 0, b: [] }; ACT.set(own(mint), r);
+    if (!r) { mint = own(mint); /* r715: own copy, so queueNew / GRAD keep a small string, not the whole stream message */ if (ACT.size >= ACT_CAP) { let oldK = null, oldT = Infinity; let n = 0; for (const [k, v] of ACT) { if (v.last < oldT) { oldT = v.last; oldK = k; } if (++n > 400) break; } if (oldK) ACT.delete(oldK); }
+      r = { first: t, firstMcSol: mcs || null, created: a === 'create', last: t, mcu: 0, mcs: 0, pu: 0, b: [] }; ACT.set(mint, r);
       if (a === 'create' || (warmNow(t) && mcs > 0 && mcs < 32)) { r.mcu = mcu || 0; r.mcs = mcs || 0; r.pu = pu || 0; queueNew(mint, r); } }
     if (a === 'create') r.created = true;
     r.last = t; if (mcu > 0) r.mcu = mcu; if (mcs > 0) r.mcs = mcs; if (pu > 0) r.pu = pu;
@@ -119,7 +119,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
     if (a === 'create') return;
     let b = r.b[r.b.length - 1]; if (!b || b.m !== mi) { b = { m: mi, nb: 0, ns: 0, sb: 0, ss: 0, w: new Set(), mc0: r.mcu || mcu || 0 }; r.b.push(b); if (r.b.length > 10) r.b.shift(); }
     if (a === 'buy') { b.nb++; b.sb += sol; } else { b.ns++; b.ss += sol; }
-    if (b.w.size < 300) { const w = (A_RX.tr.exec(s) || [])[1]; if (w) b.w.add(w); }
+    if (b.w.size < 300) { const w = (A_RX.tr.exec(s) || [])[1]; if (w && !b.w.has(w)) b.w.add(own(w)); }   /* r715 MEMORY LEAK FIX: own() copy; a regex match kept the whole ~3 KB message alive (up to 300 x 10 x 6000) */
   }
   /* r200: launches are pushed to New-tab clients as they happen (coalesced every 250 ms so a burst is one message) */
   const NEWQ = new Map(), newHooks = new Set(); let newT = null;
