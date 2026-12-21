@@ -15,7 +15,7 @@ export function createPgDb({ Pool, Client, connectionString, ssl = false, max = 
   let lockClient = null;
   return {
     kind: 'pg',
-    async query(sql, params = []) { const r = await pool.query(sql, params); return { rows: r.rows }; },
+    async query(sql, params = []) { const r = await pool.query(sql, params); return { rows: r.rows, rowCount: r.rowCount }; },
     async exec(sql) {
       const c = await pool.connect();
       try { await c.query(sql); } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }

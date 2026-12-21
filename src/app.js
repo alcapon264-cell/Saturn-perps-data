@@ -394,6 +394,8 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     const x = await store.purgeExec(t - 30 * 86400000).catch(() => 0);
     const hx = await store.hlPurge(t - 90 * 86400000).catch(() => 0); if (hx) log('retention hl', hx);
     const vr = await view.retention().catch(() => null); if (vr) log('retention view', vr);
+    /* r716: Pulse events that were published or expired more than 7 days ago are deleted (queued ones are kept) */
+    try { let pe = 0; for (let i = 0; i < 2000; i++) { const q = await db.query("DELETE FROM pulse_events WHERE ctid IN (SELECT ctid FROM pulse_events WHERE status <> 'queued' AND at < $1 LIMIT 5000)", [t - 7 * 86400000]); const n = Number(q.rowCount) || 0; pe += n; if (n < 5000) break; } if (pe) log('retention pulse_events', pe); } catch (e) { log('retention pulse_events failed', String(e && e.message || e).slice(0, 120)); }
     await store.setMeta('retention_last_day', day); log('retention', { observations: o, rejects: r, fetchLog: f, execRequests: x });
   }
 

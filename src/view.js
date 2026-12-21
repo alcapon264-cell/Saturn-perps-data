@@ -359,9 +359,12 @@ export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = global
   }
   async function retention() {
     const cut = now() - cfg.retention.observationsDays * 86400000, cutLog = now() - cfg.retention.logDays * 86400000;
-    const o = await db.query('DELETE FROM perps_view_observations WHERE observed_at < to_timestamp($1) RETURNING 1', [cut / 1000]);
-    const r = await db.query('DELETE FROM perps_view_rejects WHERE observed_at < to_timestamp($1) RETURNING 1', [cutLog / 1000]);
-    return { observations: o.rows.length, rejects: r.rows.length };
+    /* r716: batched (5000 rows a step, no RETURNING) so a big backlog never holds a long lock or loads millions of rows into memory */
+    const purge = async (table, cutMs) => { let total = 0; for (let i = 0; i < 4000; i++) {
+      const r = await db.query(`DELETE FROM ${table} WHERE ctid IN (SELECT ctid FROM ${table} WHERE observed_at < to_timestamp($1) LIMIT 5000)`, [cutMs / 1000]);
+      const n = Number(r.rowCount) || 0; total += n; if (n < 5000) break; } return total; };
+    const observations = await purge('perps_view_observations', cut), rejects = await purge('perps_view_rejects', cutLog);
+    return { observations, rejects };
   }
 
   return Object.freeze({ enabled, KEYS, coreLogoUrl, store, readStore, recorder, engine, startLeader, stopLeader, tick, retention, marketsView, venueCandles, venueStats24h, visibleKeys, isViewMarket, logo, readContexts, crossCheck, quality, Q, BUNDLED,
