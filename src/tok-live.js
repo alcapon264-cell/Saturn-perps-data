@@ -28,7 +28,7 @@ const pos = v => { const n = typeof v === 'string' ? Number(v) : v; return typeo
 const envN = (k, d) => { const v = Number(process.env[k]); return Number.isFinite(v) && v > 0 ? Math.floor(v) : d; };
 export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpportal'], urls = {}, now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout,
   setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, log = () => {}, metrics = null, maxPerClient = 40, maxMints = 3000, coalesceMs = 250,
-  graceMs = 30000, silentMs = 90000, statsMs = 60000, record = false, pulsePolicy = null, pulseQueue = null, onBig = null, recWallets = envN('TOK_REC_WALLETS', 8000), recPerWallet = 100, recMints = envN('TOK_REC_MINTS', 15000), recTotal = envN('TOK_REC_TOTAL', 30000), pxPerMint = 3600, pxTotal = envN('TOK_PX_TOTAL', 100000) } = {}) {
+  graceMs = 30000, silentMs = 90000, statsMs = 60000, record = false, pulsePolicy = null, pulseQueue = null, onBig = null, recWallets = envN('TOK_REC_WALLETS', 8000), recPerWallet = 100, recMints = envN('TOK_REC_MINTS', 15000), recTotal = envN('TOK_REC_TOTAL', 30000), pxPerMint = 3600, pxTotal = envN('TOK_PX_TOTAL', 100000), alwaysOn = false } = {}) {
   const inc = n => { try { metrics?.inc(n); } catch {} };
   const U = upstreams.filter(k => k === 'pumpapi' || k === 'pumpportal').map(kind => ({ kind, url: kind === 'pumpapi' ? (urls.pumpapi || PUMPAPI_URL) : (urls.pumpportal || PUMPPORTAL_URL),
     ws: null, open: false, retry: 1000, rt: null, lastMsg: 0, opens: 0, msgs: 0, matched: 0, subscribed: new Set(), lastErr: null }));
@@ -113,6 +113,9 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
       if (a === 'create' || (warmNow(t) && mcs > 0 && mcs < 32)) { r.mcu = mcu || 0; r.mcs = mcs || 0; r.pu = pu || 0; queueNew(mint, r); } }
     if (a === 'create') r.created = true;
     r.last = t; if (mcu > 0) r.mcu = mcu; if (mcs > 0) r.mcs = mcs; if (pu > 0) r.pu = pu;
+    if (mcs > 0) { if (!(r.minMcs <= mcs)) r.minMcs = mcs;
+      /* r704: the bonding curve completes at ~410 SOL market cap. Seen on the curve (< 380) and then at or past the end = graduated now. */
+      if (!r.gradAt && r.minMcs < 380 && mcs >= GRAD_MCS) { r.gradAt = t; gradNote(mint, r); } }
     if (a === 'create') return;
     let b = r.b[r.b.length - 1]; if (!b || b.m !== mi) { b = { m: mi, nb: 0, ns: 0, sb: 0, ss: 0, w: new Set(), mc0: r.mcu || mcu || 0 }; r.b.push(b); if (r.b.length > 10) r.b.shift(); }
     if (a === 'buy') { b.nb++; b.sb += sol; } else { b.ns++; b.ss += sol; }
@@ -133,8 +136,24 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
     return { mint, name: m && m.n || null, symbol: m && m.s || null, mcUsd: r.mcu || null, priceUsd: r.pu || null, born: r.first, created: r.created,
       buys: nb, sells: ns, buySol: +sb.toFixed(3), sellSol: +ss.toFixed(3), traders: w.size, chg: mc0 > 0 && r.mcu > 0 ? +((r.mcu / mc0 - 1) * 100).toFixed(1) : null, solUsd: r.mcs > 0 && r.mcu > 0 ? r.mcu / r.mcs : null };
   }
+  /* r704: Pump.fun bonding curve (constant product, 30 virtual SOL x 1.073B virtual tokens, 793.1M tokens sold on the curve).
+   * Progress from the market cap in SOL: virtual tokens left = sqrt(k * 1e9 / mcSol); progress = tokens sold / 793.1M. */
+  const BC_K = 30 * 1.073e9, GRAD_MCS = 405;
+  const curvePct = mcs => { if (!(mcs > 0)) return null; const vt = Math.sqrt(BC_K * 1e9 / mcs); return Math.max(0, Math.min(100, (1.073e9 - vt) / 793.1e6 * 100)); };
+  const GRAD = new Map();   /* mint -> snapshot when it graduated (last 6 h, at most 300) */
+  function gradNote(mint, r) { const v = actView(mint, r, 10); v.gradAt = r.gradAt; v.curve = 100; GRAD.delete(mint); GRAD.set(own(mint), v);
+    while (GRAD.size > 300) GRAD.delete(GRAD.keys().next().value); }
   function feed(kind) {
     const t = now(), out = [];
+    if (kind === 'soon') {   /* about to graduate: on the curve, 60-99.9 %, traded in the last 10 min */
+      for (const [k, r] of ACT) { if (r.gradAt || t - r.last > 600000) continue; const pc = curvePct(r.mcs); if (!(pc >= 60 && pc < 99.9)) continue;
+        const v = actView(k, r, 10); if (v.buys + v.sells < 3) continue; v.curve = +pc.toFixed(1); out.push(v); }
+      return out.sort((a, b) => b.curve - a.curve).slice(0, 80);
+    }
+    if (kind === 'grad') {
+      for (const [k, v] of GRAD) { if (t - v.gradAt > 6 * 3600e3) { GRAD.delete(k); continue; } const r = ACT.get(k); out.push(r ? { ...actView(k, r, 10), gradAt: v.gradAt, curve: 100 } : v); }
+      return out.sort((a, b) => b.gradAt - a.gradAt).slice(0, 120);
+    }
     if (kind === 'new') {
       const warm = warmNow(t);   /* right after a restart every token looks "new": only tokens seen being created count then */
       for (const [k, r] of ACT) { if (t - r.first > 600000) continue; if (!r.created && (!warm || !(r.firstMcSol > 0 && r.firstMcSol < 32))) continue; out.push(actView(k, r, 2)); }
@@ -278,7 +297,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
         try { ws.send(JSON.stringify({ type: 'tok', ...x })); c.sent++; sent++; } catch {} }
     }
   }
-  const watching = () => ref.size > 0 || wref.size > 0 || [...clients.values()].some(c => c.bigMin > 0 || c.newFeed || c.pulse);
+  const watching = () => (alwaysOn && running) || ref.size > 0 || wref.size > 0 || [...clients.values()].some(c => c.bigMin > 0 || c.newFeed || c.pulse);
   function reconcile() {
     for (const u of U) { if (watching()) { if (!u.ws && !u.rt) connect(u); else if (u.kind === 'pumpportal') syncPortal(u); } }
     /* nobody watching for a while -> upstreams close (they reopen on the next subscription) */
@@ -328,7 +347,7 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
   return Object.freeze({
     start() { if (running || !WebSocketImpl || !U.length) return; running = true; hb = setIntervalImpl(beat, 5000); if (hb && hb.unref) hb.unref();
       st = setIntervalImpl(() => { if (clients.size || ref.size) log('tok-live: ' + JSON.stringify(stats())); }, statsMs); if (st && st.unref) st.unref();
-      log('tok-live: started ' + U.map(u => u.kind).join('+')); },
+      log('tok-live: started ' + U.map(u => u.kind).join('+') + (alwaysOn ? ' (always on)' : '')); if (alwaysOn) reconcile(); },
     stop() { running = false; if (hb) clearIntervalImpl(hb); if (st) clearIntervalImpl(st); if (flushT) clearTimeoutImpl(flushT); flushT = null; U.forEach(closeUp); for (const ws of clients.keys()) { try { ws.close(); } catch {} } clients.clear(); ref.clear(); },
     attach, broadcastPosts, solUsd: solUsdNow, stats, walletTrades, meta, candles, feed, onNew: f => { newHooks.add(f); return () => newHooks.delete(f); }, pushMeta, recSince: () => recSince, recording: () => record, _U: U, _flush: flush, _beat: beat
   });

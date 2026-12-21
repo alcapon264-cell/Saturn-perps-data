@@ -26,6 +26,7 @@ import { createGateway } from './gateway.js';
 import { CUSTODY } from './perps-program.js';
 import { createCandleEngine } from './engine.js';
 import { createRecorder } from './recorder.js';
+import { createDisc } from './disc.js';
 import { createHttpHandler } from './http.js';
 import { createHub } from './ws.js';
 import { migrate } from './db.js';
@@ -291,8 +292,8 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
       const tl = tokLiveRef.v; if (!tl) return [503, { ok: false, error: 'unavailable' }];
       if (path === '/v1/tok/trader') { const w = String(q.get('w') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) return [400, { ok: false, error: 'bad_wallet' }];
         return [200, { ok: true, recording: tl.recording(), since: Math.floor(tl.recSince() / 1000), trades: tl.walletTrades(w) }]; }
-      if (path === '/v1/tok/feed') { const kind = String(q.get('kind') || ''); if (kind !== 'new' && kind !== 'hot') return [400, { ok: false, error: 'bad_kind' }];
-        const list = tl.feed(kind); let pics = {}; try { pics = (await tokMeta.resolve(list.map(x => x.mint))).meta || {}; } catch {}
+      if (path === '/v1/tok/feed') { const kind = String(q.get('kind') || ''); if (!['new', 'hot', 'soon', 'grad', 'holders'].includes(kind)) return [400, { ok: false, error: 'bad_kind' }];
+        const list = kind === 'holders' ? disc.holders() : kind === 'grad' ? disc.grad(tl.feed('grad')) : tl.feed(kind); let pics = {}; try { pics = (await tokMeta.resolve(list.map(x => x.mint))).meta || {}; } catch {}
         return [200, { ok: true, kind, recording: tl.recording(), at: Math.floor(now() / 1000), tokens: list.map(x => ({ ...x, name: x.name || (pics[x.mint] && pics[x.mint].name) || null, symbol: x.symbol || (pics[x.mint] && pics[x.mint].symbol) || null, image: pics[x.mint] && pics[x.mint].image || null })) }]; }
       if (path === '/v1/tok/candles') { const m = String(q.get('mint') || ''); if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)) return [400, { ok: false, error: 'bad_mint' }];
         const tf = Number(q.get('tf') || 1); if (![1, 5, 15, 60, 300, 900, 3600].includes(tf)) return [400, { ok: false, error: 'bad_tf' }];
@@ -312,8 +313,9 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   const wss = new WebSocketServer({ noServer: true, maxPayload: cfg.ws.maxPayload });
   /* r158: Discover token list live prices (src/tok-live.js) on its own path; TOK_LIVE=0 turns it off */
   const tokLive = WebSocketClient && process.env.TOK_LIVE !== '0' ? createTokLive({ WebSocketImpl: WebSocketClient, ...(tokLiveUrls ? { urls: tokLiveUrls } : {}),
-    upstreams: String(process.env.TOK_LIVE_UPSTREAMS || 'pumpapi').split(',').map(x => x.trim()), now, setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl, log, metrics, record: process.env.TOK_RECORD !== '0', pulseQueue, onBig: r => { try { pulseHist.record('tk:' + r.sig, 'token', r.at * 1000, r); } catch {} } }) : null;
+    upstreams: String(process.env.TOK_LIVE_UPSTREAMS || 'pumpapi').split(',').map(x => x.trim()), now, setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl, log, metrics, record: process.env.TOK_RECORD !== '0', alwaysOn: process.env.TOK_ALWAYS !== '0', pulseQueue, onBig: r => { try { pulseHist.record('tk:' + r.sig, 'token', r.at * 1000, r); } catch {} } }) : null;
   tokLiveRef.v = tokLive;
+  const disc = createDisc({ fetchImpl: viewFetchImpl, now, log, setIntervalImpl, hot: () => { try { return tokLive ? tokLive.feed('hot') : []; } catch { return []; } }, gradLive: () => { try { return tokLive ? tokLive.feed('grad') : []; } catch { return []; } } });
   /* r200: look up each new launch's picture right away (its metadata uri is in the launch itself) and push it to the New tab */
   if (tokLive && tokLive.onNew) tokLive.onNew(toks => { const ms = toks.map(x => x.mint); if (!ms.length) return;
     tokMeta.resolve(ms).then(r => { const M = r && r.meta || {}; const out = ms.filter(m => M[m] && (M[m].image || M[m].name)).map(m => ({ mint: m, name: M[m].name || null, symbol: M[m].symbol || null, image: M[m].image || null })); if (out.length) tokLive.pushMeta(out); }).catch(() => {}); });
@@ -379,6 +381,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   async function start({ port = cfg.port, host = '0.0.0.0' } = {}) {
     await new Promise(r => server.listen(port, host, r));
     if (tokLive) tokLive.start();
+    if (tokLive && process.env.DISC !== '0') disc.start();
     if (pulseAct) pulseAct.start();
     if (pulseHist) { pulseHist.start(); setIntervalImpl(() => { try { for (const i of pulseAct ? pulseAct.list({ limit: 1500 }) : []) pulseHist.record(i.id, i.kind, i.at, i, i.act ? 2 : 1); } catch {} }, 8000).unref?.(); }
     if (ledgerSync && !ledgerTimer) { ledgerTimer = setIntervalImpl(() => { /* r282 up to 2 wallets at once, a tick every 6 s (was one wallet per 20 s); a wallet that stopped at its per-run limit goes back in the queue until its history is fully indexed */
