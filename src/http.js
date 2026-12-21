@@ -143,12 +143,13 @@ export function createHttpHandler({ pulseHistApi = null, cfg, store, limiter, no
       }
       if (path === '/internal/status') {
         /* Disabled unless STATUS_TOKEN is configured. Never callable from a browser page (no CORS, Origin refused). Constant-time token check. */
-        if (!cfg.statusToken) return err(res, 404, 'not_found');
+        if (!cfg.statusToken && !cfg.adminStatusToken) return err(res, 404, 'not_found');
         if (origin) return err(res, 403, 'origin_not_allowed');
         if (limiter(ip + '|status-attempt', 10)) { metrics?.inc('status_rate_limited'); return err(res, 429, 'rate_limited', { 'retry-after': '60' }); }
         const m = /^Bearer (\S{1,512})$/.exec(String(req.headers.authorization || ''));
         const dig = x => createHash('sha256').update(String(x)).digest();
-        if (!m || !timingSafeEqual(dig(m[1]), dig(cfg.statusToken))) { metrics?.inc('status_unauthorized'); return err(res, 401, 'unauthorized'); }
+        const tokOk = x => !!x && x.length >= 24 && timingSafeEqual(dig(m[1]), dig(x));
+        if (!m || !(tokOk(cfg.statusToken) || tokOk(cfg.adminStatusToken))) { metrics?.inc('status_unauthorized'); return err(res, 401, 'unauthorized'); }
         return send(res, 200, await getStatus());
       }
       /* r120: market logos, served from this service's cache (the app never loads logo images from third parties). Fixed key set, GET only. */

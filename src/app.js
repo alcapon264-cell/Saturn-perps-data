@@ -305,8 +305,12 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
       return [200, { ok: true, ...(await tokMeta.resolve(ms)) }];
     },
     getStatus: async () => {
-      let dbOk = false; try { dbOk = await store.ping(); } catch { dbOk = false; }
-      return { ok: dbOk && ready && !shuttingDown, service: 'saturn-perps-data', version: 1, commit: cfg.buildCommit || null, epoch, serverTime: Math.floor(now() / 1000), uptimeSec: Math.floor((now() - startedAt) / 1000), source: SOURCE,
+      /* r713: database ping capped at 2 s (a dead database must not hang this report); memory, solo mode and fee collection for the Saturn admin */
+      let dbOk = false; if (!solo) { try { dbOk = await Promise.race([store.ping(), new Promise(r => { const t = setTimeout(() => r(false), 2000); if (t.unref) t.unref(); })]); } catch { dbOk = false; } }
+      const mu = process.memoryUsage(), lim = (() => { const m = /--max-old-space-size=(\d+)/.exec(process.env.NODE_OPTIONS || ''); return m ? Number(m[1]) * 1048576 : null; })();
+      let fees = null; try { fees = hlGateway && hlGateway.adminFees ? await Promise.race([hlGateway.adminFees(), new Promise(r => setTimeout(() => r(null), 4000))]) : null; } catch { fees = null; }
+      const admin = { startedAt, solo, memory: { rssMb: Math.round(mu.rss / 1048576), heapUsedMb: Math.round(mu.heapUsed / 1048576), heapLimitMb: lim ? Math.round(lim / 1048576) : null }, perpsFees: fees, pmTrading: process.env.PM_TRADING_ENABLED === '1' };
+      return { admin, ok: dbOk && ready && !shuttingDown, service: 'saturn-perps-data', version: 1, commit: cfg.buildCommit || null, epoch, serverTime: Math.floor(now() / 1000), uptimeSec: Math.floor((now() - startedAt) / 1000), source: SOURCE,
         ready, leader, db: { ok: dbOk }, lastInitError, recorder: recorder.summary(), view: { enabled: view.enabled, markets: view.KEYS, hlWs: hlWs ? hlWs.stats() : null, verification: view.Q, recorder: view.recorder.summary() }, ws: hub.stats(), pulseAct: pulseAct ? pulseAct.stats() : null,
         thresholds: { intervalSec: cfg.intervalSec, coverageMin: cfg.coverageMin, jumpPct: cfg.jumpPct, jumpConfirm: cfg.jumpConfirm }, metrics: metrics.snapshot() };
     }

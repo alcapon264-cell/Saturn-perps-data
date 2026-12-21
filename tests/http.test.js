@@ -180,3 +180,13 @@ test('responses never contain more than the documented fields (no raw upstream p
     assert.ok(!JSON.stringify(m.body).includes('priceChange24H'));
   } finally { await e.drop(); }
 });
+
+test('r713 /internal/status also accepts ADMIN_STATUS_TOKEN (the Saturn admin) and reports memory, solo mode and fee collection', opts, async () => {
+  const ADM = 'admin-status-token-0123456789-xyz';
+  const e = await boot({ env: { ADMIN_STATUS_TOKEN: ADM } }); try {
+    assert.equal((await e.get('/internal/status', { 'x-forwarded-for': 'a, 9.9.9.1', ...auth('short') })).status, 401);
+    const ok = await json(await e.get('/internal/status', { 'x-forwarded-for': 'a, 9.9.9.2', ...auth(ADM) }));
+    assert.equal(ok.status, 200); assert.equal(ok.body.admin.solo, false); assert.ok(ok.body.admin.memory.rssMb > 0); assert.ok(ok.body.admin.startedAt > 0);
+    assert.ok(!JSON.stringify(ok.body).includes(ADM));
+  } finally { await e.drop(); }
+});

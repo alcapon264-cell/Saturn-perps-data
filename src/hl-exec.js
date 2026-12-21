@@ -447,5 +447,14 @@ export function createHlGateway({ cfg, store, limiter, now = Date.now, fetchImpl
       metrics?.inc('hl_exec_errors'); return [500, { ok: false, error: 'server_error' }];
     }
   }
-  return { handle, markets, _t: { canonL1, canonUser } };
+  /* r713 admin: what Saturn earns on Hyperliquid (builder fees, read from Hyperliquid itself) */
+  async function adminFees() {
+    const fs = await feeState(); let builderRewardsUsd = null, accountValueUsd = null;
+    if (C.feeWallet) {
+      try { const r = await cached('ref|' + C.feeWallet, 60000, () => info({ type: 'referral', user: C.feeWallet })); const v = Number(r && r.builderRewards); builderRewardsUsd = Number.isFinite(v) ? v : null; } catch { /* unknown */ }
+      try { const cs = await cached('builder|' + C.feeWallet, 60000, () => info({ type: 'clearinghouseState', user: C.feeWallet })); const v = Number(cs && cs.marginSummary && cs.marginSummary.accountValue); accountValueUsd = Number.isFinite(v) ? v : null; } catch { /* unknown */ }
+    }
+    return { feeWallet: C.feeWallet, feePercent: SATURN_PERPS_FEE.percent, collecting: fs.collecting, reason: fs.reason, builderRewardsUsd, feeWalletAccountUsd: accountValueUsd, executionEnabled: C.enabled };
+  }
+  return { handle, markets, adminFees, _t: { canonL1, canonUser } };
 }
