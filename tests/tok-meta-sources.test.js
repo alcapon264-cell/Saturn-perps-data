@@ -84,11 +84,11 @@ test('unsafe image / uri hosts are never used or fetched', async () => {
   const m = mintOf(), calls = []; const f = net([rpcOf(() => [{ owner: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', data: {} }, { owner: META_PROGRAM, data: [metaplexAccount(m, 'N', 'S', 'https://10.0.0.5/a.json').toString('base64'), 'base64'] }]), ['https://lite-api.jup.ag', () => js([{ id: m, name: 'N', symbol: 'S', icon: 'http://insecure.example.org/a.png' }])], ['https://api.dexscreener.com', () => js([])]]);
   const r = (await createTokMeta({ fetchImpl: f }).resolve([m])).meta[m]; assert.equal(r.image, null); assert.ok(!f.calls.some(c => c.includes('10.0.0.5')));
 });
-test('provider errors are retried soon (30 s), real misses are remembered longer, and each mint costs one lookup', async () => {
+test('provider errors (429, timeout) are retried after 3 min (r710, was 30 s), real misses are remembered longer, and each mint costs one lookup', async () => {
   const m = mintOf(); let t = 1e9, hits = 0, fail = true;
   const f = net([['https://api.mainnet-beta.solana.com', () => { hits++; return fail ? no(429) : js({ result: { value: [null, null] } }); }], ['https://lite-api.jup.ag', () => fail ? no(429) : js([])], ['https://api.dexscreener.com', () => fail ? no(429) : js([])], ['https://frontend-api-v3.pump.fun/coins/', () => fail ? no(429) : no(404)]]);
   const TM = createTokMeta({ fetchImpl: f, now: () => t }); await TM.resolve([m]); await TM.resolve([m]); assert.equal(hits, 1, 'second ask inside 30 s is served from the cache');
-  t += 31e3; fail = false; await TM.resolve([m]); assert.equal(hits, 2, 'transient failure retried after 30 s'); t += 60e3; await TM.resolve([m]); assert.equal(hits, 2, 'a genuine miss stays cached for minutes');
+  t += 31e3; await TM.resolve([m]); assert.equal(hits, 1, 'not retried after only 31 s'); t += 150e3; fail = false; await TM.resolve([m]); assert.equal(hits, 2, 'transient failure retried after 3 min'); t += 60e3; await TM.resolve([m]); assert.equal(hits, 2, 'a genuine miss stays cached for minutes');
 });
 test('concurrent upstream lookups are bounded and duplicates in one request are one lookup', async () => {
   const ms = Array.from({ length: 12 }, mintOf); let cur = 0, max = 0;

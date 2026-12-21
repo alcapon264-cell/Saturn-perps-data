@@ -127,7 +127,9 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
   function flushNew() { newT = null; if (!NEWQ.size) return; const toks = [...NEWQ].map(([k, r]) => actView(k, r, 2)); NEWQ.clear();
     const msg = JSON.stringify({ type: 'newtok', tokens: toks });
     for (const [ws, c] of clients) { if (!c.newFeed || ws.readyState !== 1 || (ws.bufferedAmount || 0) > 256 * 1024) continue; try { ws.send(msg); sent++; } catch {} }
-    for (const f of newHooks) { try { f(toks); } catch {} } }
+    /* r710: new-launch picture lookups only while someone has the New feed open (the stream is always on now; looking up every launch all day hit "too many requests" everywhere) */
+    let anyNew = false; for (const [, c] of clients) if (c.newFeed) { anyNew = true; break; }
+    if (anyNew) for (const f of newHooks) { try { f(toks); } catch {} } }
   function pushMeta(list) { const msg = JSON.stringify({ type: 'newmeta', tokens: list }); for (const [ws, c] of clients) { if (!c.newFeed || ws.readyState !== 1) continue; try { ws.send(msg); } catch {} } }
   function actView(mint, r, mins) {
     const t = now(), from = Math.floor(t / 60000) - mins + 1, B = r.b.filter(x => x.m >= from), w = new Set(); let nb = 0, ns = 0, sb = 0, ss = 0;

@@ -58,7 +58,7 @@ export function parseMetaplex(buf, mint) {
   } catch { return null; }
 }
 
-export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, tok = () => null, rpcUrl = '', onMiss = null, okTtl = 6 * 3600e3, badTtl = 3 * 60e3, partTtl = 90e3, errTtl = 30e3, cap = 20000, perCall = 16, conc = 6, wait = 2500 } = {}) {
+export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, tok = () => null, rpcUrl = '', onMiss = null, okTtl = 6 * 3600e3, badTtl = 3 * 60e3, partTtl = 90e3, errTtl = 3 * 60e3,   /* r710: a failed lookup (timeout, 429) waits 3 min before trying again (was 30 s) */ cap = 20000, perCall = 16, conc = 6, wait = 2500 } = {}) {
   const C = new Map();   /* mint -> { at, ttl, v:{name,symbol,image,description}|null } */
   const inflight = new Map();
   const rpc = /^https:\/\/[^\s]+$/.test(String(rpcUrl || '')) ? String(rpcUrl) : PUBLIC_RPC;
