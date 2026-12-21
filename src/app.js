@@ -246,7 +246,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     /* PUBLIC: minimal liveness only. Nothing operational, nothing about markets, queues, thresholds or versions. */
     getHealth: async () => {
       let dbOk = false; try { dbOk = await store.ping(); } catch { dbOk = false; }
-      return { ok: dbOk && ready && !shuttingDown, service: 'saturn-perps-data', ready };
+      return { ok: dbOk && ready && !shuttingDown, service: 'saturn-perps-data', ready, ...(solo ? { solo: true } : {}) };
     },
     /* PROTECTED (bearer token, disabled when STATUS_TOKEN is unset): the detailed operational view. */
     pulseTraderApi: pulseTrader ? async q => pulseTrader.get(q.get('addr'), q.get('venue')) : null,
@@ -358,12 +358,24 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     await migrate(db, migrationFiles);
     if (pulseQueue) { try { await pulseQueue.start(); } catch (e) { log('pulse-queue: start failed (queue runs from memory until the store works)', String(e && e.message || e).slice(0, 120)); } }   /* never blocks the app */
     await store.ensureMarkets();
+    if (solo) { log('db reachable again: leaving SOLO mode (restart)'); if (!process.env.NODE_TEST_CONTEXT) { const t = setTimeout(() => process.exit(0), 500); if (t.unref) t.unref(); } return; }
+    firstInitFail = 0;
     await becomeLeader();
     ready = true; lastInitError = null;
   }
-  let initTimer = null;
+  let initTimer = null, firstInitFail = 0, solo = false;
+  /* r711 SOLO MODE: the database was unreachable for 45 s (e.g. Render suspended / restarting it). Live perps prices come from Hyperliquid,
+   * not from the database, so run the price feed on this instance from memory instead of showing "—" everywhere. Database writes in it just fail
+   * quietly. When the database answers again the process exits once so Render restarts it in normal (database-backed) mode. */
+  async function goSolo() {
+    if (solo || leader || shuttingDown || !cfg.recorderEnabled) return; solo = true; metrics.inc('solo_mode');
+    log('db unreachable: SOLO mode, live prices from Hyperliquid without the database');
+    try { if (hlWs) { hlWs.start(); for (let i = 0; i < 25 && !hlWs.mids(''); i++) await new Promise(r => { const t = setTimeout(r, 200); if (t.unref) t.unref(); }); } } catch (e) { log('solo: hl-ws start failed', e && e.message); }
+    try { await view.startLeader(); } catch (e) { log('solo: view start (database parts skipped)', String(e && e.message || e).slice(0, 80)); }
+  }
   async function initWithRetry() {
-    try { await init(); } catch (e) { lastInitError = String(e && e.message || e).slice(0, 200); metrics.inc('init_errors'); log('init failed, will retry:', lastInitError); if (!shuttingDown) { initTimer = setTimeoutImpl(initWithRetry, 10000); initTimer?.unref?.(); } }
+    try { await init(); } catch (e) {
+      if (!firstInitFail) firstInitFail = now(); if (now() - firstInitFail > 45000) goSolo().catch(() => {}); lastInitError = String(e && e.message || e).slice(0, 200); metrics.inc('init_errors'); log('init failed, will retry:', lastInitError); if (!shuttingDown) { initTimer = setTimeoutImpl(initWithRetry, 10000); initTimer?.unref?.(); } }
   }
 
   async function retention() {
@@ -391,7 +403,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     await initWithRetry();
     every(() => ready && becomeLeader(), 15000);
     every(async () => { if (!leader) return; for (const m of MARKET_KEYS) { await engine.finalizeDue(m); recorder.checkState(m); } }, Math.max(1000, cfg.intervalSec * 1000));
-    every(() => leader && view.tick(), Math.max(1000, cfg.intervalSec * 1000));
+    every(() => (leader || solo) && view.tick(), Math.max(1000, cfg.intervalSec * 1000));
     every(() => hub.heartbeat(), cfg.ws.heartbeatMs);
     every(() => leader && retention(), 3600000);
     return server.address().port;
