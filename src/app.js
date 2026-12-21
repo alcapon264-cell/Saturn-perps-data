@@ -245,7 +245,10 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     view,
     /* PUBLIC: minimal liveness only. Nothing operational, nothing about markets, queues, thresholds or versions. */
     getHealth: async () => {
-      let dbOk = false; try { dbOk = await store.ping(); } catch { dbOk = false; }
+      /* r711c: answer within ~1.5 s whatever the database does. Render's health check gives up after 5 s and then RESTARTS the server, which wiped
+       * the live prices every few minutes while the database was down. In solo mode the database is not asked at all. */
+      let dbOk = false;
+      if (!solo) { try { dbOk = await Promise.race([store.ping(), new Promise(r => { const t = setTimeout(() => r(false), 1500); if (t.unref) t.unref(); })]); } catch { dbOk = false; } }
       return { ok: dbOk && ready && !shuttingDown, service: 'saturn-perps-data', ready, ...(solo ? { solo: true } : {}) };
     },
     /* PROTECTED (bearer token, disabled when STATUS_TOKEN is unset): the detailed operational view. */
@@ -364,7 +367,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     ready = true; lastInitError = null;
   }
   let initTimer = null, firstInitFail = 0, solo = false;
-  /* r711 SOLO MODE: the database was unreachable for 45 s (e.g. Render suspended / restarting it). Live perps prices come from Hyperliquid,
+  /* r711 SOLO MODE: the database was unreachable for 15 s (e.g. Render suspended / restarting it). Live perps prices come from Hyperliquid,
    * not from the database, so run the price feed on this instance from memory instead of showing "—" everywhere. Database writes in it just fail
    * quietly. When the database answers again the process exits once so Render restarts it in normal (database-backed) mode. */
   async function goSolo() {
@@ -375,7 +378,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   }
   async function initWithRetry() {
     try { await init(); } catch (e) {
-      if (!firstInitFail) firstInitFail = now(); if (now() - firstInitFail > 45000) goSolo().catch(() => {}); lastInitError = String(e && e.message || e).slice(0, 200); metrics.inc('init_errors'); log('init failed, will retry:', lastInitError); if (!shuttingDown) { initTimer = setTimeoutImpl(initWithRetry, 10000); initTimer?.unref?.(); } }
+      if (!firstInitFail) firstInitFail = now(); if (now() - firstInitFail > 15000) goSolo().catch(() => {}); lastInitError = String(e && e.message || e).slice(0, 200); metrics.inc('init_errors'); log('init failed, will retry:', lastInitError); if (!shuttingDown) { initTimer = setTimeoutImpl(initWithRetry, 10000); initTimer?.unref?.(); } }
   }
 
   async function retention() {
