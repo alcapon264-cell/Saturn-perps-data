@@ -51,3 +51,19 @@ test('Hyperliquid trader: spot lookup failing never breaks the profile', async (
   const T = createPulseTrader({ fetchImpl: f, now: () => NOW });
   const [code, r] = await T.get(A, 'hl'); assert.equal(code, 200); assert.equal(r.balance, 0); assert.equal(r.balanceFrom, 'perps');
 });
+
+test('r708 Polymarket trader: every buy / sell / redeem comes back as trades (v2 snake_case or v1 names), newest first', async () => {
+  const fetchImpl = async u => ({ ok: true, json: async () => {
+    if (u.includes('/activity')) return { data: [
+      { type: 'TRADE', side: 'BUY', usdc_size: 54, size: 100, price: 0.54, title: 'Lions vs. Vikings', outcome: 'Lions', timestamp: 1800000300 },
+      { type: 'TRADE', side: 'SELL', usdcSize: 30, size: 50, price: 0.6, title: 'Lions vs. Vikings', outcome: 'Lions', timestamp: 1800000200000 },
+      { type: 'REDEEM', usdc_size: 0, size: 50, title: 'Old market', outcome: 'No', timestamp: 1800000100 },
+      { type: 'TRADE', side: 'BUY', title: '', timestamp: 1 }] };
+    if (u.includes('/value')) return [{ value: 10 }];
+    return [];
+  } });
+  const T = createPulseTrader({ fetchImpl, now: () => 1800000400000 });
+  const [code, j] = await T.get('0x' + 'a'.repeat(40), 'pm');
+  assert.equal(code, 200); assert.equal(j.trades.length, 3);
+  assert.deepEqual(j.trades.map(x => [x.side, x.usd, x.at]), [['buy', 54, 1800000300], ['sell', 30, 1800000200], ['redeem', 0, 1800000100]]);
+});
