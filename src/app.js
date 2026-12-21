@@ -101,7 +101,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   ]));
   const ICON_MINTS = [...MARKET_KEYS.map(k => MARKETS[k]), ...Object.values(VIEW_LOGO).filter(f => f.mint).map(f => f.mint)];
   const stocksRef = { v: null };
-  view = createViewMarkets({ hlWs, cfg, db, readerDb, fetchImpl: viewFetchImpl, now, setTimeoutImpl, clearTimeoutImpl, rand, metrics, log, hub, coreIconFallback: m => icons.get(ICON_MINTS).get(MARKETS[m]) || null,
+  view = createViewMarkets({ dbDown: () => solo, hlWs, cfg, db, readerDb, fetchImpl: viewFetchImpl, now, setTimeoutImpl, clearTimeoutImpl, rand, metrics, log, hub, coreIconFallback: m => icons.get(ICON_MINTS).get(MARKETS[m]) || null,
     viewIconFallback: m => { const f = VIEW_LOGO[m]; if (!f) return null;
       if (f.mint) return icons.get(ICON_MINTS).get(f.mint) || null;
       if (f.tw) return 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/' + f.tw + '/logo.png';
@@ -237,7 +237,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
      * HL_VERIFIED_MARKETS. r132: every row also carries its computed `execution`; toContract() derives `executable` from it (Hyperliquid) or keeps
      * the custody rule (SOL/ETH/BTC, unchanged), so the published flag is the real readiness of the whole path. */
     getMarketsView: async () => { const ex = await executionFor();
-      return [...(await marketsView().catch(() => [])), ...(await view.marketsView().catch(() => []))]   /* the database being slow or unreachable must not take the whole market list down: Hyperliquid view markets come from memory */
+      return [...(solo ? [] : await marketsView().catch(() => [])), ...(await view.marketsView().catch(() => []))]   /* the database being slow or unreachable must not take the whole market list down: Hyperliquid view markets come from memory */
       .map(r => r && REGISTRY[r.market] ? ex({ ...r, provider: REGISTRY[r.market].provider, venue: REGISTRY[r.market].venue }) : r).map(toContract).filter(Boolean)
         .map(r => r.provider === 'hyperliquid' && cfg.hl && cfg.hl.enabled && cfg.hl.verifiedMarkets.includes(r.market) ? { ...r, viewOnly: false } : r)
         /* r144.3: a market that has a price gets the live (<= 5 s old) one; a market without a price (unavailable / unverified) stays without */

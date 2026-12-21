@@ -41,7 +41,7 @@ export function loadBundledLogos(keys, dir = new URL('../assets/official-logos/'
   return out;
 }
 
-export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = globalThis.fetch, now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, rand = Math.random, metrics, log = () => {}, hub = null, coreIconFallback = () => null, viewIconFallback = () => null, bundledLogos = null, hlWs = null }) {
+export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = globalThis.fetch, now = Date.now, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, rand = Math.random, metrics, log = () => {}, hub = null, coreIconFallback = () => null, viewIconFallback = () => null, bundledLogos = null, hlWs = null, dbDown = () => false }) {
   const V = cfg.view; const KEYS = Object.freeze([...(V ? V.markets : [])]);
   const enabled = KEYS.length > 0;
   const T = m => VIEW_MARKET_TABLE[m];
@@ -287,7 +287,7 @@ export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = global
     const st = await sharedState(); const out = [];
     for (const m of KEYS) {
       const q = leader ? Q[m] : (st.q[m] || null); if (!leader && q) Object.assign(Q[m], q);
-      let last = null; try { last = await readStore.lastObservation(m); } catch { last = null; }
+      let last = null; if (!dbDown()) { try { last = await readStore.lastObservation(m); } catch { last = null; } }   /* r711: solo mode skips the database */
       if (!last) { /* the database is slow or unreachable: show the live Hyperliquid price from the socket instead of hiding the market (a real, fresh price, never an estimate) */
         const w = wsMids(), coin = q && q.coin, px = w && coin ? Number(w.mids[coin]) : NaN;
         if (px > 0) last = { price: px, t: now() };
@@ -295,8 +295,8 @@ export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = global
       const ageMs = last ? Math.max(0, now() - last.t) : null, state = stateFromAge(ageMs);
       const qual = quality(m, q, st.rec);
       const show = qual.ok && !!last && state !== 'down';
-      const hist = show ? await history(m).catch(() => ({ state: 'collecting', hours: 0 })) : { state: 'collecting', hours: 0 };
-      const own = show ? await stats24h(m, hist).catch(() => null) : null;
+      const hist = show && !dbDown() ? await history(m).catch(() => ({ state: 'collecting', hours: 0 })) : { state: 'collecting', hours: 0 };
+      const own = show && !dbDown() ? await stats24h(m, hist).catch(() => null) : null;
       const s24 = own || (show ? await venueStats24h(m, q && q.coin, last.price).catch(() => null) : null), vol = show ? venueVolume(q, last.price) : { volume24h: null, openInterest: null };
       out.push({
         icon: (await hasLogo(m).catch(() => false)) ? '/v1/perps/logos/' + m : null,
