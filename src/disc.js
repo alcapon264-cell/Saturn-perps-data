@@ -6,7 +6,7 @@
 const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const SKIP = new Set(['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']);
 const GT = 'https://api.geckoterminal.com/api/v2';
-export function createDisc({ fetchImpl, now = Date.now, log = () => {}, hot = () => [], gradLive = () => [], setIntervalImpl = setInterval, perMin = 10 } = {}) {
+export function createDisc({ fetchImpl, now = Date.now, log = () => {}, hot = () => [], gradLive = () => [], setIntervalImpl = setInterval, perMin = 15 } = {}) {
   const gtGrad = new Map();      /* mint -> {mint, gradAt, name, symbol, mcUsd, chg, priceUsd} */
   const hold = new Map();        /* mint -> {n, at, name, symbol} */
   const trend = new Map();       /* mint -> seen at */
