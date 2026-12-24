@@ -13,6 +13,11 @@ export const STOCKS = Object.freeze([
   ['CRCL', 'equity'], ['ORCL', 'equity'], ['CRM', 'equity'], ['INTC', 'equity'], ['JPM', 'equity'], ['V', 'equity'], ['MA', 'equity'],
   ['WMT', 'equity'], ['KO', 'equity'], ['MCD', 'equity'], ['LLY', 'equity'], ['XOM', 'equity'], ['UNH', 'equity'], ['GME', 'equity'],
   ['CSCO', 'equity'], ['IBM', 'equity'], ['BAC', 'equity'],
+  /* r775: the rest of the xStocks line-up on Solana */
+  ['SPCX', 'equity'], ['CRWD', 'equity'], ['APP', 'equity'], ['MRVL', 'equity'], ['BRK.B', 'equity'], ['GS', 'equity'], ['JNJ', 'equity'],
+  ['PG', 'equity'], ['PEP', 'equity'], ['PFE', 'equity'], ['MRK', 'equity'], ['ABBV', 'equity'], ['ABT', 'equity'], ['AZN', 'equity'],
+  ['NVO', 'equity'], ['TMO', 'equity'], ['DHR', 'equity'], ['MDT', 'equity'], ['HD', 'equity'], ['HON', 'equity'], ['LIN', 'equity'],
+  ['CVX', 'equity'], ['CMCSA', 'equity'], ['ACN', 'equity'], ['PM', 'equity'], ['AMBR', 'equity'], ['DFDV', 'equity'], ['OPEN', 'equity'],
   ['SPY', 'etf'], ['QQQ', 'etf'], ['VTI', 'etf'], ['TQQQ', 'etf'], ['GLD', 'etf'], ['TBLL', 'etf']
 ]);
 /* verified from public sources (Solflare / Coinbase / Phantom pages for the issuer's tokens) */
@@ -66,7 +71,9 @@ export function createStocks({ fetchImpl = globalThis.fetch, jupBase = TOKENS_BA
   async function discover() {
     const cand = new Map();
     for (const [t] of STOCKS) {
-      try { const b = pickFromSearch(await getJson('https://' + DEX_HOST + '/latest/dex/search?q=' + encodeURIComponent(t + 'x')), t); if (b) cand.set(t, b); } catch (e) { if (e && e.status === 429) await sleep(5000); }
+      for (let a = 0; a < 3; a++) {   /* r775: a rate-limited search is retried instead of silently dropping that stock */
+        try { const b = pickFromSearch(await getJson('https://' + DEX_HOST + '/latest/dex/search?q=' + encodeURIComponent(t + 'x')), t); if (b) cand.set(t, b); break; } catch (e) { if (e && e.status === 429) { await sleep(5000 * (a + 1)); continue; } break; }
+      }
       await sleep(250);
     }
     if (!cand.size) throw new Error('no_candidates');
@@ -74,11 +81,14 @@ export function createStocks({ fetchImpl = globalThis.fetch, jupBase = TOKENS_BA
     const ms = [...new Set([...cand.values()].map(c => c.mint))];
     /* r182: the Jupiter key is shared with token pictures, so a 429 here is common right after a restart: retry a few times before giving up */
     let arr = null;
-    for (let i = 0; i < 4 && arr == null; i++) { try { arr = await getJson(ju.href.replace(/\/$/, '') + '/search?query=' + encodeURIComponent(ms.join(',')), headers); } catch (e) { if (i === 3 || !(e && e.status === 429)) throw e; await sleep(4000 * (i + 1)); } }
+    for (let j = 0; j < ms.length; j += 30) { const part = ms.slice(j, j + 30); let got = null;   /* r775: verified in groups of 30 (the list is now ~65) */
+      for (let i = 0; i < 4 && got == null; i++) { try { got = await getJson(ju.href.replace(/\/$/, '') + '/search?query=' + encodeURIComponent(part.join(',')), headers); } catch (e) { if (i === 3 || !(e && e.status === 429)) throw e; await sleep(4000 * (i + 1)); } }
+      arr = (arr || []).concat(Array.isArray(got) ? got : []); }
     const vs = (Array.isArray(arr) ? arr : []).filter(x => x && x.isVerified === true && typeof x.id === 'string'), ok = new Set(vs.map(x => x.id));
     for (const x of vs) if (iconOk(x.icon)) icons.set(x.id, x.icon);
     const next = new Map([...mints].filter(([t, v]) => SEED[t] === v.mint));
     for (const [t, c] of cand) if (ok.has(c.mint) || SEED[t] === c.mint) next.set(t, { mint: c.mint, name: c.name });
+    for (const [t, v] of mints) if (!cand.has(t) && !next.has(t)) next.set(t, v);   /* r775: a stock this round could not look up keeps its earlier verified mint */
     const dropped = [...cand].filter(([t, c]) => !next.has(t) || next.get(t).mint !== c.mint).map(([t]) => t);
     if (dropped.length) log('stocks_unverified', dropped.join(','));
     mints = next; discAt = now(); log('stocks_discovered', mints.size);
