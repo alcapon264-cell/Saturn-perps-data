@@ -76,8 +76,19 @@ export function createStocks({ fetchImpl = globalThis.fetch, jupBase = TOKENS_BA
       }
       await sleep(250);
     }
-    if (!cand.size) throw new Error('no_candidates');
     const headers = keyHeader && key ? { [keyHeader]: key } : {};
+    /* r775: stocks DexScreener's search cannot find are looked up by symbol in Jupiter's token search (exact "<TICKER>x", "Xs…" issuer mint, verified) */
+    for (const [t] of STOCKS) {
+      if (cand.has(t)) continue;
+      for (let a = 0; a < 3; a++) {
+        try { const arr = await getJson(ju.href.replace(/\/$/, '') + '/search?query=' + encodeURIComponent(t + 'x'), headers); const sym = (t + 'x').toLowerCase();
+          const hit = (Array.isArray(arr) ? arr : []).find(x => x && XS.test(x.id || '') && String(x.symbol || '').toLowerCase() === sym && x.isVerified === true);
+          if (hit) cand.set(t, { mint: hit.id, name: clean(String(hit.name || '')).replace(/\s*xStock$/i, ''), liq: 0 }); break; }
+        catch (e) { if (e && e.status === 429) { await sleep(4000 * (a + 1)); continue; } break; }
+      }
+      await sleep(300);
+    }
+    if (!cand.size) throw new Error('no_candidates');
     const ms = [...new Set([...cand.values()].map(c => c.mint))];
     /* r182: the Jupiter key is shared with token pictures, so a 429 here is common right after a restart: retry a few times before giving up */
     let arr = null;
