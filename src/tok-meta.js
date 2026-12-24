@@ -14,6 +14,7 @@ const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const PUMP_COIN = 'https://frontend-api-v3.pump.fun/coins/';
 const JUP_SEARCH = 'https://lite-api.jup.ag/tokens/v2/search?query=';
 const DEX_TOKEN = 'https://api.dexscreener.com/tokens/v1/solana/';
+const ST_TOKEN = 'https://data.solanatracker.io/tokens/';
 const PUBLIC_RPC = 'https://api.mainnet-beta.solana.com';
 const META_PROGRAM = 'metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s';
 const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
@@ -58,7 +59,7 @@ export function parseMetaplex(buf, mint) {
   } catch { return null; }
 }
 
-export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, tok = () => null, rpcUrl = '', onMiss = null, okTtl = 6 * 3600e3, badTtl = 3 * 60e3, partTtl = 90e3, errTtl = 3 * 60e3,   /* r710: a failed lookup (timeout, 429) waits 3 min before trying again (was 30 s) */ cap = 20000, perCall = 16, conc = 6, wait = 2500 } = {}) {
+export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, tok = () => null, rpcUrl = '', onMiss = null, stKey = '', okTtl = 6 * 3600e3, badTtl = 3 * 60e3, partTtl = 90e3, errTtl = 3 * 60e3,   /* r710: a failed lookup (timeout, 429) waits 3 min before trying again (was 30 s) */ cap = 20000, perCall = 16, conc = 6, wait = 2500 } = {}) {
   const C = new Map();   /* mint -> { at, ttl, v:{name,symbol,image,description}|null } */
   const inflight = new Map();
   const rpc = /^https:\/\/[^\s]+$/.test(String(rpcUrl || '')) ? String(rpcUrl) : PUBLIC_RPC;
@@ -67,12 +68,12 @@ export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, to
   const free = () => { running--; const w = waiters.shift(); if (w) w(); };
 
   /* every provider call returns { j } on success, or { why } (why starts with "err:" for a transient failure: timeout, 429, 5xx, network) */
-  async function getJson(url, { method = 'GET', body = null, max = 65536 } = {}) {
+  async function getJson(url, { method = 'GET', body = null, max = 65536, headers = null } = {}) {
     let u; try { u = new URL(url); } catch { return { why: 'bad_url' }; }
     if (u.protocol !== 'https:' || !okHost(u.hostname)) return { why: 'blocked_host' };
     const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 4000);
     try {
-      const r = await fetchImpl(u.href, { method, signal: ac.signal, headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) }, body, redirect: 'follow' });
+      const r = await fetchImpl(u.href, { method, signal: ac.signal, headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}), ...(headers || {}) }, body, redirect: 'follow' });
       if (!r) return { why: 'err:no_response' };
       if (r.status === 429) return { why: 'err:429' };
       if (!r.ok) return { why: (r.status >= 500 ? 'err:' : '') + 'http_' + r.status };
@@ -128,6 +129,12 @@ export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, to
       else why.push('pump_' + (r.j ? 'mint_mismatch' : r.why));
     }
     };
+    /* r769: Solana Tracker (Saturn's paid key, its own quota): the free sources above are often rate-limited (429) for the server's shared IP */
+    if ((!image || !name) && stKey) {
+      const r = await getJson(ST_TOKEN + mint, { max: 1048576, headers: { 'x-api-key': stKey } }); const t = r.j && r.j.token;
+      if (t && typeof t === 'object' && (!t.mint || t.mint === mint)) take({ name: cleanTxt(t.name), symbol: cleanTxt(t.symbol), image: okImg(fixUri(t.image)), description: cleanDesc(t.description) });
+      else why.push('st_' + (r.j ? 'no_token' : r.why));
+    }
     if (mint.endsWith('pump')) await pumpStep();   /* vanity-suffixed Pump.fun mints: ask Pump.fun first; older Pump.fun coins are asked after the chain and Jupiter */
     if (!image || !name) { const oc = await onChain(mint, why); if (oc) { name = name || oc.name; symbol = symbol || oc.symbol; if (!image && oc.uri) take(await readUri(oc.uri, why)); } }
     if (!image || !name) {

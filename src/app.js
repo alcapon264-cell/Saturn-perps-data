@@ -206,7 +206,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   const pmWallet = createPmWalletVerifier({ fetchImpl: viewFetchImpl, rpcUrl: cfg.polygonRpcUrl });
   const tokLiveRef = { v: null };
   const stocks = stocksRef.v = createStocks({ fetchImpl: iconFetchImpl, now, keyHeader: cfg.jupiterKeyHeader, key: cfg.jupiterKey, log, setTimeoutImpl, clearTimeoutImpl, setIntervalImpl, clearIntervalImpl });
-  const tokMeta = createTokMeta({ fetchImpl: viewFetchImpl, now, tok: () => tokLiveRef.v, rpcUrl: (cfg.ledgerRpcUrl || process.env.LEDGER_RPC_URL || '').trim(), onMiss: (m, why, partial) => log('tok_meta_miss', m, partial ? 'partial' : 'none', why.join(',')) });
+  const tokMeta = createTokMeta({ fetchImpl: viewFetchImpl, now, tok: () => tokLiveRef.v, rpcUrl: (cfg.ledgerRpcUrl || process.env.LEDGER_RPC_URL || '').trim(), stKey: (process.env.SOLANA_TRACKER_KEY || '').trim(), onMiss: (m, why, partial) => log('tok_meta_miss', m, partial ? 'partial' : 'none', why.join(',')) });
   /* r230 Pulse publishing queue: durable (migration 008), at most 3 posts per cycle (PULSE_PUBLISH_MS, default 3 min; PULSE_PUBLISH_HIGH_MS, default 5 min, used while the backlog is >= PULSE_HIGH_BACKLOG). PULSE_QUEUE=0 = old immediate publishing. */
   const numEnv = (k, d) => { const n = Number(process.env[k]); return Number.isFinite(n) && n > 0 ? n : d; };
   const pulseQueue = process.env.PULSE_QUEUE !== '0' ? createPulseQueue({ store: db ? createPgPulseStore(db) : createMemoryPulseStore(), now, setTimeoutImpl, clearTimeoutImpl, log, metrics,
