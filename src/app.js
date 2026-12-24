@@ -379,6 +379,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     log('db unreachable: SOLO mode, live prices from Hyperliquid without the database');
     try { if (hlWs) { hlWs.start(); for (let i = 0; i < 25 && !hlWs.mids(''); i++) await new Promise(r => { const t = setTimeout(r, 200); if (t.unref) t.unref(); }); } } catch (e) { log('solo: hl-ws start failed', e && e.message); }
     try { await view.startLeader(); } catch (e) { log('solo: view start (database parts skipped)', String(e && e.message || e).slice(0, 80)); }
+    if (pulseQueue) { try { await pulseQueue.start(); log('solo: pulse queue running from memory'); } catch (e) { log('solo: pulse queue start failed', String(e && e.message || e).slice(0, 80)); } }   /* r767: Pulse token rows keep publishing while the database is down */
   }
   async function initWithRetry() {
     try { await init(); } catch (e) {
