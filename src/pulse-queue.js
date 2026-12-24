@@ -79,7 +79,7 @@ export function createPulseQueue({ store, now = Date.now, setTimeoutImpl = setTi
     if (saving || !unsaved.length) return saving;
     const batch = unsaved.splice(0, unsaved.length);
     saving = store.put(batch.map(({ refresh, ...x }) => x)).then(closed => { const done = new Set(closed || []); for (const e of batch) if (done.has(e.id)) { Q.delete(e.id); stats.dup++; inc('pulse_q_dup'); } })   /* the store already published it (before a restart): never again */
-      .catch(e => { stats.storeErr++; unsaved.unshift(...batch); log('pulse-queue: store write failed', String(e && e.message || e).slice(0, 100)); }).finally(() => { saving = null; });
+      .catch(e => { stats.storeErr++; unsaved.unshift(...batch); if (unsaved.length > 2000) unsaved.splice(0, unsaved.length - 2000); log('pulse-queue: store write failed', String(e && e.message || e).slice(0, 100)); }).finally(() => { saving = null; });
     return saving;
   }
   async function start() {
@@ -104,7 +104,7 @@ export function createPulseQueue({ store, now = Date.now, setTimeoutImpl = setTi
       }
       for (const id of dead) Q.delete(id);
       if (dead.length) { stats.expired += dead.length; await Promise.resolve(store.mark(dead, 'expired', null)).catch(() => {}); }
-      for (let i = 0; i < 4 && (saving || unsaved.length); i++) await flushStore();   /* what is about to be published must exist in the store */
+      for (let i = 0; i < 4 && (saving || unsaved.length); i++) { const n0 = unsaved.length; await flushStore(); if (unsaved.length >= n0 && n0) break; }   /* r767: stop retrying a store that is down */   /* what is about to be published must exist in the store */
       const cands = views;
       const pick = selectBatch(cands, { max: maxPerCycle });
       curInterval = highBacklog > 0 && Q.size - pick.length >= highBacklog ? highIntervalMs : intervalMs;
@@ -112,7 +112,7 @@ export function createPulseQueue({ store, now = Date.now, setTimeoutImpl = setTi
       cycleNo++;
       const posts = pick.map(e => ({ id: e.id, cat: e.cat, cls: e.cls, mag: e.mag, at: e.at, cycle: cycleNo, payload: { ...e.payload, cat: e.cat, id: e.id, cycle: cycleNo } }));
       const pl = {}; for (const p of posts) pl[p.id] = p.payload;
-      await store.mark(posts.map(p => p.id), 'published', cycleNo, pl);          /* durable first: no duplicate and no loss across a restart */
+      try { await store.mark(posts.map(p => p.id), 'published', cycleNo, pl); } catch (e) { stats.storeErr++; log('pulse-queue: store mark failed, publishing from memory', String(e && e.message || e).slice(0, 100)); }   /* durable first when the store works; r767: a down database no longer stops Pulse */
       for (const p of posts) { Q.delete(p.id); PUB.set(p.id, p); }
       while (PUB.size > Math.max(keepPublished, 400)) PUB.delete(PUB.keys().next().value);
       stats.published += posts.length; inc('pulse_q_published');
