@@ -46,7 +46,7 @@ export function pricesFrom(arr) {
     const m = p && p.baseToken && p.baseToken.address; if (!p || p.chainId !== 'solana' || !XS.test(m || '')) continue;
     const price = num(p.priceUsd), liq = num(p.liquidity && p.liquidity.usd) || 0; if (!(price > 0)) continue;
     const o = out.get(m); if (o && o.liq >= liq) continue;
-    const ch = p.priceChange ? num(p.priceChange.h24) : null, img = p.info && p.info.imageUrl;
+    const ch0 = p.priceChange ? num(p.priceChange.h24) : null, ch = ch0 != null && Math.abs(ch0) <= 60 ? ch0 : null,   /* r775: a stock never moves 60%+ in a day; a figure like +58,652% comes from a broken pool and is not shown */ img = p.info && p.info.imageUrl;
     out.set(m, { price, chg24: ch, icon: iconOk(img) ? img : null, liq, vol24: p.volume ? num(p.volume.h24) : null });
   }
   return out;
