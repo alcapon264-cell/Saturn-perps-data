@@ -116,6 +116,9 @@ export function eventView(ev, full = false) {
     score: str(ev.score, 40), gameStatus: str(ev.gameStatus, 40), period: str(ev.period, 20), startTime: iso(ev.startTime), elapsed: str(ev.elapsed, 12),
     league: (Array.isArray(ev.tags) ? ev.tags : []).map(t => t && t.label).filter(x => typeof x === 'string' && /^[A-Z0-9]{2,6}$/.test(x))[0] || null, maxMove: moves.length ? moves.reduce((a, x) => Math.abs(x) > Math.abs(a) ? x : a, 0) : null,
     mover: mover ? pick(mover) : null,   /* the outcome with the largest 24h move (Breaking shows this one) */
+    /* r801: games: the moneyline (two teams) and, for soccer, the three-way result (team / draw / team), so the Live tab can show a scoreboard row */
+    ml: (m => m ? pick(m) : null)(ms.find(m => m.yesNo === false && (!m.groupTitle || /^(moneyline|match winner|winner)$/i.test(m.groupTitle)) && !/^(over|under|yes|no)$/i.test((m.yes && m.yes.label) || ''))),
+    wdl: (() => { const d = ms.find(m => m.yesNo && /^draw/i.test(m.groupTitle || '')); if (!d) return null; const t = ms.filter(m => m.yesNo && m !== d && m.groupTitle && !/\b(o\/u|over|under|spread|both|btts|half|1h|2h|corners?|cards?)\b/i.test(m.groupTitle)).slice(0, 2); return t.length === 2 ? [pick(t[0]), pick(d), pick(t[1])] : null; })(),
     count: ms.length, outcomes: (full ? ms.slice(0, 80) : ms.slice(0, 2)).map(pick),
     description: full ? (str(ev.description, 4000) || ms[0].description) : undefined, resolutionSource: full ? (url(ev.resolutionSource) || ms[0].resolutionSource) : undefined,
     source: 'polymarket'
@@ -216,6 +219,16 @@ export function createPmData({ fetchImpl = globalThis.fetch, limiter, now = Date
     }
     if (!ok) throw lastErr || new Error('pool_failed');
     return out;
+  }
+  /* r801: Live tab hub: games in play, games starting in the next 6 h and games that just ended, all from the most traded open events */
+  async function liveHub() {
+    const evs = await pool('live', 30000), t = now(), H = 3600000;
+    const cards = evs.map(e => eventCard(e)).filter(Boolean), st = c => Date.parse(c.startTime || '');
+    const isGame = c => c.category === 'sports' || c.category === 'esports' || !!c.ml || !!c.wdl;
+    const live = cards.filter(c => c.live && !c.ended);
+    const soon = cards.filter(c => !c.live && !c.ended && isGame(c) && st(c) > t && st(c) < t + 6 * H).sort((a, b) => st(a) - st(b)).slice(0, 12);
+    const done = cards.filter(c => !c.live && isGame(c) && c.score && st(c) < t && t - st(c) < 6 * H).slice(0, 6);
+    return { live, soon, done, at: Math.floor(t / 1000) };
   }
   async function feed(cat, offset, limit, tagOverride = null) {
     const tags = tagOverride ? [tagOverride] : PM_CATEGORIES[cat]; if (!tags) throw Object.assign(new Error('bad_category'), { code: 400 });
@@ -381,6 +394,7 @@ export function createPmData({ fetchImpl = globalThis.fetch, limiter, now = Date
       if (path === '/v1/pm/updown') { const a = String(q.get('asset') || 'btc'), iv = String(q.get('interval') || '15m'); return [200, { ok: true, event: await updown(a, iv) }]; }
       if (path === '/v1/pm/positions') { const u = String(q.get('user') || ''); if (!ADDR.test(u)) return [400, { ok: false, error: 'bad_user' }]; return [200, { ok: true, ...(await positions(u)) }]; }
       if (path === '/v1/pm/tags') { const cat = String(q.get('cat') || ''); if (!PM_CATEGORIES[cat]) return [400, { ok: false, error: 'bad_category' }]; return [200, { ok: true, ...(await tags(cat)) }]; }
+      if (path === '/v1/pm/livehub') return [200, { ok: true, ...(await liveHub()) }];
       if (path === '/v1/pm/event') { const s = String(q.get('slug') || ''); if (!SLUG.test(s)) return [400, { ok: false, error: 'bad_slug' }]; return [200, { ok: true, event: await event(s) }]; }
       if (path === '/v1/pm/search') { const s = String(q.get('q') || '').trim(); if (s.length < 2 || s.length > 80) return [400, { ok: false, error: 'bad_query' }]; return [200, { ok: true, ...(await search(s)) }]; }
       if (path === '/v1/pm/market') { const s = String(q.get('slug') || ''); if (!SLUG.test(s)) return [400, { ok: false, error: 'bad_slug' }]; return [200, { ok: true, market: await market(s) }]; }
