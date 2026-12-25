@@ -100,3 +100,23 @@ test('onMiss reports each picture-less mint once with the reasons', async () => 
   const TM = createTokMeta({ fetchImpl: f, onMiss: (mint, why) => seen.push([mint, why.join(',')]) }); await TM.resolve([m]); await TM.resolve([m]);
   assert.equal(seen.length, 1); assert.equal(seen[0][0], m); assert.match(seen[0][1], /mint_account_missing.*jup_no_match.*pump_http_404.*dex_no_pair/);
 });
+
+/* r843: a host that answers 429 is left alone for a while, IPFS reads rotate over gateways, a cool-down is only a short wait for the mint */
+test('429 from a host puts it on cool-down: it is not asked again until the time is up', async () => {
+  const m1 = mintOf(), m2 = mintOf(); let t = 1000; const now = () => t;
+  const f = net([rpcOf(() => [null, null]), ['https://lite-api.jup.ag', () => no(429)], ['https://frontend-api-v3.pump.fun/coins/', () => no(404)], ['https://api.dexscreener.com', () => js([])]]);
+  const tm = createTokMeta({ fetchImpl: f, now, coolMs: 30000 });
+  await tm.resolve([m1]); const jup1 = f.calls.filter(c => c.startsWith('https://lite-api.jup.ag')).length; assert.equal(jup1, 1);
+  await tm.resolve([m2]); assert.equal(f.calls.filter(c => c.startsWith('https://lite-api.jup.ag')).length, 1, 'Jupiter was not asked again while it cools down');
+  t += 31000; const m3 = mintOf(); await tm.resolve([m3]); assert.equal(f.calls.filter(c => c.startsWith('https://lite-api.jup.ag')).length, 2, 'asked again after the cool-down');
+});
+test('IPFS reads: first answer wins, at most three gateways are asked, a gateway that said 429 is skipped next time', async () => {
+  const cid = 'bafy1234567890123456789012345678901234567890', m = mintOf(), m2 = mintOf(); let t = 1; const now = () => t;
+  const f = net([rpcOf(() => [{ owner: T22, data: { parsed: { type: 'mint', info: { extensions: [{ extension: 'tokenMetadata', state: { mint: m, name: 'A', symbol: 'A', uri: 'ipfs://' + cid } }] } } } }, null]),
+    ['https://ipfs.io/ipfs/', () => no(429)], ['https://gateway.pinata.cloud/ipfs/', () => js({ image: 'https://cdn.example.org/a.png' })], ['https://dweb.link/', () => no(504)], ['https://cf-ipfs.com/', () => no(504)], ['https://w3s.link/', () => no(504)]]);
+  const tm = createTokMeta({ fetchImpl: f, now }); const r = (await tm.resolve([m])).meta[m];
+  assert.equal(r.image, 'https://cdn.example.org/a.png');
+  assert.ok(f.calls.filter(c => /\/ipfs\//.test(c) && !c.includes('solana.com')).length <= 3);
+  const before = f.calls.filter(c => c.startsWith('https://ipfs.io/')).length; assert.equal(before, 1);
+  const f2calls = f.calls.length; await tm.resolve([m2]); assert.equal(f.calls.slice(f2calls).filter(c => c.startsWith('https://ipfs.io/')).length, 0, 'ipfs.io is skipped during its cool-down');
+});
