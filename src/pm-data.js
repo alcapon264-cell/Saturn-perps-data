@@ -24,7 +24,9 @@ export const PM_CATEGORIES = Object.freeze({
   trending: [null], breaking: [null], new: [null], live: [null],
   politics: ['politics'], sports: ['sports'], crypto: ['crypto'], esports: ['esports'], finance: ['finance'], geopolitics: ['geopolitics', 'world'],
   tech: ['tech', 'technology', 'ai'], culture: ['pop-culture', 'culture'], economy: ['economy', 'business'], weather: ['weather', 'climate'],
-  elections: ['elections', 'world-elections'], mentions: ['mentions']
+  elections: ['elections', 'world-elections'], mentions: ['mentions'],
+  /* r814: Polymarket's Iran and Compute sections (tag filters, tried in order until one returns markets) */
+  iran: ['iran'], compute: ['compute', 'ai-compute']
 });
 const SORT_OF = c => (c === 'breaking' || c === 'new' || c === 'live') ? c : 'trending';
 /* Gamma's JSON field names (docs.polymarket.com Event schema): volume24hr, startDate, creationDate. r139 logs showed `volume_24hr` -> HTTP 422. */

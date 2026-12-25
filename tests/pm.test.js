@@ -178,7 +178,7 @@ test('r142 audit: every upstream request is a GET to the three public Polymarket
   };
   const pm = createPmData({ fetchImpl: spy, log: () => {} });
   const q = s => new URLSearchParams(s);
-  for (const [p, s] of [['/v1/pm/status', ''], ['/v1/pm/feed', 'cat=trending'], ['/v1/pm/feed', 'cat=breaking'], ['/v1/pm/feed', 'cat=new'], ['/v1/pm/tags', 'cat=politics'],
+  for (const [p, s] of [['/v1/pm/status', ''], ['/v1/pm/feed', 'cat=trending'], ['/v1/pm/feed', 'cat=breaking'], ['/v1/pm/feed', 'cat=new'], ['/v1/pm/feed', 'cat=iran'], ['/v1/pm/feed', 'cat=compute'], ['/v1/pm/tags', 'cat=politics'],
     ['/v1/pm/event', 'slug=bitcoin-150k'], ['/v1/pm/market', 'slug=will-bitcoin-reach-150k-before-2027'], ['/v1/pm/history', 'token=' + YES + '&range=all'],
     ['/v1/pm/quote', 'slug=will-bitcoin-reach-150k-before-2027&outcome=yes&usd=10'], ['/v1/pm/search', 'q=bitcoin']]) {
     const [code] = await pm.handle(p, q(s), '7.7.7.7'); assert.equal(code, 200, p + '?' + s);
