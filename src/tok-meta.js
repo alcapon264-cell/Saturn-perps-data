@@ -65,6 +65,7 @@ export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, to
   const C = new Map();   /* mint -> { at, ttl, v:{name,symbol,image,description}|null } */
   const inflight = new Map();
   const rpc = /^https:\/\/[^\s]+$/.test(String(rpcUrl || '')) ? String(rpcUrl) : PUBLIC_RPC;
+  const stat = { lookups: 0, withPicture: 0, noPicture: 0, h429: Object.create(null), since: now() };   /* r855: counters for the admin page */
   const cool = new Map();   /* host -> time until which it is not asked (it answered 429) */
   const cooled = h => { const u = cool.get(h); if (u && u > now()) return true; if (u) cool.delete(h); return false; };
   let ipfsRr = 0;
@@ -81,7 +82,7 @@ export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, to
     try {
       const r = await fetchImpl(u.href, { method, signal: ac.signal, headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}), ...(headers || {}) }, body, redirect: 'follow' });
       if (!r) return { why: 'err:no_response' };
-      if (r.status === 429) { cool.set(u.hostname, now() + coolMs); return { why: 'err:429' }; }
+      if (r.status === 429) { cool.set(u.hostname, now() + coolMs); stat.h429[u.hostname] = (stat.h429[u.hostname] || 0) + 1; return { why: 'err:429' }; }
       if (!r.ok) return { why: (r.status >= 500 ? 'err:' : '') + 'http_' + r.status };
       const txt = await r.text(); if (!txt) return { why: 'empty' }; if (txt.length > max) return { why: 'too_large' };
       try { return { j: JSON.parse(txt) }; } catch { return { why: 'bad_json' }; }
@@ -169,7 +170,7 @@ export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, to
     if (fresh(c, t)) return Promise.resolve(c.v);
     if (inflight.has(mint)) return inflight.get(mint);
     const p = (async () => { await slot(); try { return await one(mint); } finally { free(); } })().catch(() => ({ v: null, transient: true }))
-      .then(({ v, transient, soon }) => { C.delete(mint); C.set(mint, { at: now(), ttl: ttlOf(v, transient, soon), v }); if (C.size > cap) C.delete(C.keys().next().value); return v; }).finally(() => inflight.delete(mint));
+      .then(({ v, transient, soon }) => { stat.lookups++; if (v && v.image) stat.withPicture++; else if (!transient) stat.noPicture++; C.delete(mint); C.set(mint, { at: now(), ttl: ttlOf(v, transient, soon), v }); if (C.size > cap) C.delete(C.keys().next().value); return v; }).finally(() => inflight.delete(mint));
     inflight.set(mint, p); return p;
   }
   /* returns what is known now; looks up at most perCall new coins per request (the browser asks again for the rest) */
@@ -182,5 +183,6 @@ export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, to
     if (jobs.length) await Promise.race([Promise.all(jobs), new Promise(r => { const h = setTimeout(r, wait); if (h && h.unref) h.unref(); })]);
     const snap = { ...out}; return { meta: snap, pending: list.filter(m => !(m in snap) && !(fresh(C.get(m), now()) && !C.get(m).v)).length };
   }
-  return Object.freeze({ resolve, _C: C });
+  const stats = () => { const t = now(); return { sinceMs: t - stat.since, lookups: stat.lookups, withPicture: stat.withPicture, noPicture: stat.noPicture, hosts429: { ...stat.h429 }, cooling: [...cool].filter(([, u]) => u > t).map(([h]) => h), cached: C.size }; };
+  return Object.freeze({ resolve, stats, _C: C });
 }

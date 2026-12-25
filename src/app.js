@@ -37,6 +37,7 @@ import { createPmData } from './pm-data.js';
 import { createPmWalletVerifier } from './pm-wallet.js';
 import { createPmTrade } from './pm-trade.js';
 import { createHlGateway } from './hl-exec.js';
+import { createAdmin } from './admin.js';
 
 const gtCache = new Map();
 registerTrim(level => sweepMap(gtCache, Date.now(), { cap: level >= 2 ? 0 : 40 }));
@@ -229,7 +230,9 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   let tokPnl = null; try { if (ledgerRpcUrl) { const stKey = (process.env.SOLANA_TRACKER_KEY || '').trim(); tokPnl = createTokPnl({ rpc: createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }), api: stKey ? { key: stKey, fetchImpl: viewFetchImpl } : null, log }); } } catch (e) { log('tok pnl disabled:', e.message); }
   let ledgerRpc = null; const ledgerBackfill = process.env.LEDGER_BACKFILL === '1';
   if (ledgerStore && ledgerRpcUrl) { try { ledgerRpc = createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }); ledgerSync = createLedgerSync({ store: ledgerStore, rpc: ledgerRpc, trackFromStart: process.env.LEDGER_BACKFILL !== '1', log }); } catch (e) { log('ledger disabled:', e.message); } }
-  const handler = createHttpHandler({
+  let statusFn = null;
+  const adminApi = createAdmin({ token: process.env.ADMIN_TOKEN || process.env.ADMIN_STATUS_TOKEN || '', now, limiter, getStatus: () => (statusFn ? statusFn() : {}), tokMetaStats: () => tokMeta.stats(), fees: () => (hlGateway && hlGateway.adminFees ? hlGateway.adminFees() : null) });
+  const handler = createHttpHandler({ adminApi,
     cfg, store: readStore, limiter, now, metrics, gateway, hlGateway, pyth, pm, pmWallet, pmTrade, isShuttingDown: () => shuttingDown,
     livePx: () => (now() - pxLive.at <= 5000 ? { at: pxLive.at, prices: pxLive.m, source: 'hyperliquid:allMids' } : null),
     /* r124: one contract for all 11 markets (src/markets.js) */
@@ -304,7 +307,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
       const ms = String(q.get('m') || '').split(',').filter(Boolean).slice(0, 50); if (!ms.length) return [400, { ok: false, error: 'no_mints' }];
       return [200, { ok: true, ...(await tokMeta.resolve(ms)) }];
     },
-    getStatus: async () => {
+    getStatus: statusFn = async () => {
       /* r713: database ping capped at 2 s (a dead database must not hang this report); memory, solo mode and fee collection for the Saturn admin */
       let dbOk = false; if (!solo) { try { dbOk = await Promise.race([store.ping(), new Promise(r => { const t = setTimeout(() => r(false), 2000); if (t.unref) t.unref(); })]); } catch { dbOk = false; } }
       const mu = process.memoryUsage(), lim = (() => { const m = /--max-old-space-size=(\d+)/.exec(process.env.NODE_OPTIONS || ''); return m ? Number(m[1]) * 1048576 : null; })();

@@ -1,6 +1,6 @@
 import { registerTrim, sweepMap } from './mem-guard.js';
 /* HTTP API. Market data routes are GET-only. The only routes that accept POST are the Perps gateway routes under /v1/perps/jup/,
- * which are handled entirely by src/gateway.js (and are disabled unless execution is explicitly enabled). No admin endpoint, no user-supplied host/mint/SQL. */
+ * which are handled entirely by src/gateway.js (and are disabled unless execution is explicitly enabled). No write endpoint except the whitelisted /v1/ev counter; the owner-only /v1/admin/overview is read-only and off unless ADMIN_TOKEN is set, no user-supplied host/mint/SQL. */
 import { MARKET_KEYS, SOURCE, VIEW_SOURCE } from './config.js';
 import { TFS, isTf, TF_SEC } from './time.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -8,7 +8,7 @@ import { clientIp } from './limits.js';
 
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
-export function createHttpHandler({ pulseHistApi = null, cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null, solBalanceApi = null, pulseApi = null, pulseTraderApi = null, ledgerApi = null, championsApi = null }) {
+export function createHttpHandler({ adminApi = null, pulseHistApi = null, cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null, solBalanceApi = null, pulseApi = null, pulseTraderApi = null, ledgerApi = null, championsApi = null }) {
   const cache = new Map(); /* key -> {at, v} ; plus in-flight de-duplication */
   const inflight = new Map(); let swept = 0;
   /* r-mem: expired answers are dropped (they used to stay until 500 were stored) */
@@ -45,9 +45,10 @@ export function createHttpHandler({ pulseHistApi = null, cfg, store, limiter, no
       let url; try { url = new URL(req.url || '/', 'http://localhost'); } catch { return err(res, 400, 'bad_request', cors); }
       const path = url.pathname, q = url.searchParams;
       const isGw = !!gateway && path.startsWith('/v1/perps/jup/');
-      const isHl = !!hlGateway && path.startsWith('/v1/perps/hl/');   /* r128 Hyperliquid relay: src/hl-exec.js */
+      const isHl = !!hlGateway && path.startsWith('/v1/perps/hl/');
+      const isAdm = !!adminApi && (path === '/v1/admin/overview' || path === '/v1/ev');   /* r128 Hyperliquid relay: src/hl-exec.js */
       const isPmx = !!pmTrade && path.startsWith('/v1/pm/x/');   /* r143 Prediction trading support: src/pm-trade.js (builder signing for wallet setup only; no orders) */
-      if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'access-control-allow-methods': isGw || isHl || isPmx || path === '/v1/champions/checkin' || path === '/v1/champions/traded' ? 'GET, POST, OPTIONS' : 'GET, OPTIONS', 'access-control-allow-headers': 'Content-Type', 'access-control-max-age': '600' }); return res.end(); }
+      if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'access-control-allow-methods': isAdm || isGw || isHl || isPmx || path === '/v1/champions/checkin' || path === '/v1/champions/traded' ? 'GET, POST, OPTIONS' : 'GET, OPTIONS', 'access-control-allow-headers': isAdm ? 'Content-Type, Authorization' : 'Content-Type', 'access-control-max-age': '600' }); return res.end(); }
       const ip = clientIp(req, cfg.http.trustedProxyHops);
       if (isGw) {
         if (isShuttingDown()) return err(res, 503, 'shutting_down', cors);
@@ -136,6 +137,19 @@ export function createHttpHandler({ pulseHistApi = null, cfg, store, limiter, no
         if (limiter(ip + '|tok-api', 120)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' });
         const [code, body] = await tokApi(path, q);
         return send(res, code, body, { ...cors, 'cache-control': code === 200 ? (path === '/v1/tok/candles' || path === '/v1/tok/feed' ? 'public, max-age=1' : path === '/v1/gt' ? 'public, max-age=3' : 'public, max-age=5') : 'no-store' });
+      }
+      if (isAdm) {
+        if (path === '/v1/ev') {
+          if (req.method !== 'POST') return err(res, 405, 'method_not_allowed', cors);
+          if (limiter(ip + '|ev', 60)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '30' });
+          let raw = ''; try { for await (const ch of req) { raw += ch; if (raw.length > 512) return err(res, 413, 'too_large', cors); } } catch { return err(res, 400, 'bad_request', cors); }
+          let b = null; try { b = JSON.parse(raw); } catch { return err(res, 400, 'bad_json', cors); }
+          return adminApi.record(b) ? send(res, 200, { ok: true }, cors) : err(res, 400, 'bad_event', cors);
+        }
+        if (req.method !== 'GET') return err(res, 405, 'method_not_allowed', cors);
+        const ac = adminApi.authorize(req.headers.authorization, ip);
+        if (ac !== 200) return err(res, ac, ac === 404 ? 'not_found' : ac === 429 ? 'rate_limited' : 'unauthorized', ac === 429 ? { ...cors, 'retry-after': '60' } : cors);
+        return send(res, 200, await adminApi.overview(), { ...cors, 'cache-control': 'no-store' });
       }
       if (path === '/healthz' || path === '/') {
         if (limiter(ip + '|health', 120)) return err(res, 429, 'rate_limited', cors);
