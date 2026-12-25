@@ -385,6 +385,16 @@ export function createPmData({ fetchImpl = globalThis.fetch, limiter, now = Date
       if (path === '/v1/pm/search') { const s = String(q.get('q') || '').trim(); if (s.length < 2 || s.length > 80) return [400, { ok: false, error: 'bad_query' }]; return [200, { ok: true, ...(await search(s)) }]; }
       if (path === '/v1/pm/market') { const s = String(q.get('slug') || ''); if (!SLUG.test(s)) return [400, { ok: false, error: 'bad_slug' }]; return [200, { ok: true, market: await market(s) }]; }
       if (path === '/v1/pm/history') { const t = String(q.get('token') || ''); if (!TOKEN.test(t)) return [400, { ok: false, error: 'bad_token' }]; return [200, { ok: true, ...(await history(t, String(q.get('range') || '1w'))) }]; }
+      if (path === '/v1/pm/trades') {   /* r796: Activity tab: public trades on up to 12 markets (condition ids), newest first, trimmed; cached 3 s */
+        const ids = String(q.get('market') || '').split(',').filter(Boolean);
+        if (!ids.length || ids.length > 12 || !ids.every(x => /^0x[0-9a-fA-F]{64}$/.test(x))) return [400, { ok: false, error: 'bad_market' }];
+        const r = await get(DATA, '/trades?market=' + ids.map(x => x.toLowerCase()).join(',') + '&limit=100', 3000);
+        const rows = (Array.isArray(r) ? r : Array.isArray(r && r.data) ? r.data : []).slice(0, 100).map(x => ({
+          proxyWallet: str(x.proxyWallet, 42), side: x.side === 'SELL' ? 'SELL' : x.side === 'BUY' ? 'BUY' : null, asset: str(x.asset, 90), size: num(x.size), price: num(x.price), timestamp: num(x.timestamp),
+          outcome: str(x.outcome, 24), outcomeIndex: num(x.outcomeIndex), name: str(x.name, 40), pseudonym: str(x.pseudonym, 40), profileImage: /^https:\/\/[^\s"'<>]+$/.test(x.profileImage || '') ? String(x.profileImage).slice(0, 300) : null,
+          transactionHash: str(x.transactionHash, 66), slug: str(x.slug, 200), title: str(x.title, 160) })).filter(x => x.side && x.size > 0);
+        return [200, { ok: true, trades: rows, source: 'polymarket:data-api/trades' }];
+      }
       if (path === '/v1/pm/book') { const t = String(q.get('token') || ''); if (!TOKEN.test(t)) return [400, { ok: false, error: 'bad_token' }]; return [200, { ok: true, ...(await book(t)) }]; }
       if (path === '/v1/pm/quote') {
         const s = String(q.get('slug') || ''), o = String(q.get('outcome') || ''), usd = Number(q.get('usd'));
