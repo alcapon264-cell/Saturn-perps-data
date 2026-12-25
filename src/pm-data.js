@@ -113,7 +113,7 @@ export function eventView(ev, full = false) {
     volume: vol, volume24h: v24, liquidity: num(ev.liquidity), endDate: iso(ev.endDate) || ms[0].endDate, startDate: iso(ev.startDate),
     recurrence: ser && typeof ser.recurrence === 'string' && /^[a-z0-9-]{1,20}$/i.test(ser.recurrence) ? ser.recurrence.toLowerCase() : null,
     live: ev.live === true, negRisk: ev.negRisk === true, ended: ev.ended === true,
-    score: str(ev.score, 40), gameStatus: str(ev.gameStatus, 40), period: str(ev.period, 20), startTime: iso(ev.startTime),
+    score: str(ev.score, 40), gameStatus: str(ev.gameStatus, 40), period: str(ev.period, 20), startTime: iso(ev.startTime), elapsed: str(ev.elapsed, 12),
     league: (Array.isArray(ev.tags) ? ev.tags : []).map(t => t && t.label).filter(x => typeof x === 'string' && /^[A-Z0-9]{2,6}$/.test(x))[0] || null, maxMove: moves.length ? moves.reduce((a, x) => Math.abs(x) > Math.abs(a) ? x : a, 0) : null,
     mover: mover ? pick(mover) : null,   /* the outcome with the largest 24h move (Breaking shows this one) */
     count: ms.length, outcomes: (full ? ms.slice(0, 80) : ms.slice(0, 2)).map(pick),
