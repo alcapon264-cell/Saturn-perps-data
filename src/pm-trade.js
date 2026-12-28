@@ -8,7 +8,7 @@
  *     Builder API key. The key/secret/passphrase stay HERE (env). This module computes the POLY_BUILDER_* HMAC headers ("remote builder
  *     signing", the pattern Polymarket documents) and ONLY for: WALLET-CREATE to the Deposit Wallet factory, WALLET batches whose calls are
  *     exactly the documented approval set, and read-only relayer status/nonce lookups. Anything else is refused, so Saturn's builder key
- *     cannot be used to move funds. WALLET batches are additionally signed by the user's own wallet and verified on-chain by the deposit wallet.
+ *     cannot be used to move funds (r1010: except ONE pUSD transfer back to the signer's own EOA, see selfWithdrawAllowed). WALLET batches are additionally signed by the user's own wallet and verified on-chain by the deposit wallet.
  *   - Bridge: asks bridge.polymarket.com for the user's personal deposit addresses (funds arrive as pUSD in the user's Polymarket wallet).
  * Routes (prefix /v1/pm/x/): GET config · POST relayer-sign · POST bridge-deposit · GET bridge-assets · GET bridge-status?address=
  * Trading is OFF unless PM_TRADING_ENABLED=1 AND all three builder credentials are set. */
@@ -57,6 +57,18 @@ export function callAllowed(c) {
   return /^[0-9a-f]{64}$/.test(tail);                                  /* approve(spender, amount) */
 }
 
+/* r1010 withdraw: ONE pUSD transfer(to, amount) whose recipient is the batch signer's OWN EOA (b.from) and nothing else. Funds can only go back to the wallet that signs the batch. */
+export function selfWithdrawAllowed(calls, from) {
+  if (!Array.isArray(calls) || calls.length !== 1 || !ADDR.test(from || '')) return false;
+  const c = calls[0];
+  if (!c || typeof c !== 'object' || Object.keys(c).some(k => !['target', 'value', 'data'].includes(k))) return false;
+  if (String(c.value) !== '0' || lc(c.target) !== lc(PMX.pUSD) || typeof c.data !== 'string' || !/^0x[0-9a-fA-F]*$/.test(c.data)) return false;
+  const d = c.data.toLowerCase();
+  if (d.length !== 2 + 8 + 64 + 64 || d.slice(0, 10) !== '0xa9059cbb' || d.slice(10, 34) !== '0'.repeat(24)) return false;
+  if ('0x' + d.slice(34, 74) !== lc(from)) return false;
+  return /^[0-9a-f]{64}$/.test(d.slice(74)) && /[1-9a-f]/.test(d.slice(74));
+}
+
 /* validate a relayer request the browser wants Saturn's builder headers for */
 export function validateRelayer(method, path, body) {
   if (method === 'GET') {
@@ -83,7 +95,7 @@ export function validateRelayer(method, path, body) {
   if (!p || typeof p !== 'object' || !ADDR.test(p.depositWallet || '') || !DIGITS.test(String(p.deadline)) || !Array.isArray(p.calls)) return 'bad_params';
   if (Object.keys(p).some(k => !['depositWallet', 'deadline', 'calls'].includes(k))) return 'unexpected_field';
   if (p.calls.length < 1 || p.calls.length > ALLOWED_CALLS.length) return 'bad_calls';
-  if (!p.calls.every(callAllowed)) return 'call_not_allowed';
+  if (!selfWithdrawAllowed(p.calls, b.from) && !p.calls.every(callAllowed)) return 'call_not_allowed';
   return null;
 }
 

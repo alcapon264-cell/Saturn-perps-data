@@ -32,7 +32,13 @@ test('relayer validation: WALLET-CREATE and approval batches only; status/nonce 
   assert.equal(validateRelayer('POST', '/submit', JSON.stringify({ type: 'WALLET-CREATE', from: EOA, to: '0x' + '99'.repeat(20) })), 'wrong_factory');
   assert.equal(validateRelayer('POST', '/submit', batch(APPROVALS)), null);
   assert.equal(validateRelayer('POST', '/submit', batch([...APPROVALS, { target: PMX.pUSD, value: '0', data: transfer(EOA) }])), 'bad_calls');
-  assert.equal(validateRelayer('POST', '/submit', batch([{ target: PMX.pUSD, value: '0', data: transfer(EOA) }])), 'call_not_allowed');
+  assert.equal(validateRelayer('POST', '/submit', batch([{ target: PMX.pUSD, value: '0', data: transfer(EOA) }])), null, 'r1010: withdraw to the signer own EOA is allowed');
+  assert.equal(validateRelayer('POST', '/submit', batch([{ target: PMX.pUSD, value: '0', data: transfer('0x' + '22'.repeat(20)) }])), 'call_not_allowed', 'transfer to anyone else refused');
+  assert.equal(validateRelayer('POST', '/submit', batch([{ target: PMX.ctf, value: '0', data: transfer(EOA) }])), 'call_not_allowed', 'other token refused');
+  assert.equal(validateRelayer('POST', '/submit', batch([{ target: PMX.pUSD, value: '0', data: transfer(EOA) }, { target: PMX.pUSD, value: '0', data: transfer(EOA) }])), 'call_not_allowed', 'two transfers refused');
+  assert.equal(validateRelayer('POST', '/submit', batch([{ target: PMX.pUSD, value: '0', data: '0xa9059cbb' + pad(EOA) + '0'.repeat(64) }])), 'call_not_allowed', 'zero amount refused');
+  assert.equal(validateRelayer('POST', '/submit', batch([{ target: PMX.pUSD, value: '1', data: transfer(EOA) }])), 'call_not_allowed', 'POL value refused');
+  assert.equal(validateRelayer('POST', '/submit', batch([{ target: PMX.pUSD, value: '0', data: '0x23b872dd' + pad(W) + pad(EOA) + '0'.repeat(56) + '00989680' }])), 'call_not_allowed', 'transferFrom refused');
   assert.equal(validateRelayer('POST', '/submit', batch(APPROVALS.slice(0, 2), { type: 'SAFE' })), 'type_not_allowed');
   assert.equal(validateRelayer('POST', '/submit', batch(APPROVALS.slice(0, 2), { extra: 1 })), 'unexpected_field');
   assert.equal(validateRelayer('POST', '/execute', batch(APPROVALS)), 'path_not_allowed');
@@ -64,7 +70,9 @@ test('pm-trade routes: off by default; config never exposes the secret; signing 
   const [c2, b2] = await on.handle(req('POST', { method: 'POST', path: '/submit', body: batch(APPROVALS) }), '/v1/pm/x/relayer-sign', new URLSearchParams(), '1.1.1.1');
   assert.equal(c2, 200); assert.equal(b2.headers.POLY_BUILDER_API_KEY, 'k-123'); assert.equal(b2.headers.POLY_BUILDER_TIMESTAMP, '1795000000'); assert.ok(!JSON.stringify(b2).includes(ENV.POLY_BUILDER_SECRET));
   const [c3, b3] = await on.handle(req('POST', { method: 'POST', path: '/submit', body: batch([{ target: PMX.pUSD, value: '0', data: transfer(EOA) }]) }), '/v1/pm/x/relayer-sign', new URLSearchParams(), '1.1.1.1');
-  assert.equal(c3, 403); assert.equal(b3.reason, 'call_not_allowed'); assert.ok(!b3.headers);
+  assert.equal(c3, 200, 'r1010: self-withdraw is signed');
+  const [c3b, b3b] = await on.handle(req('POST', { method: 'POST', path: '/submit', body: batch([{ target: PMX.pUSD, value: '0', data: transfer('0x' + '22'.repeat(20)) }]) }), '/v1/pm/x/relayer-sign', new URLSearchParams(), '1.1.1.1');
+  assert.equal(c3b, 403); assert.equal(b3b.reason, 'call_not_allowed'); assert.ok(!b3b.headers);
   const [c4, b4] = await on.handle(req('POST', { address: W }), '/v1/pm/x/bridge-deposit', new URLSearchParams(), '1.1.1.1');
   assert.equal(c4, 200); assert.deepEqual(Object.keys(b4.addresses).sort(), ['btc', 'evm', 'svm']);
   assert.equal(calls[0][0], 'https://bridge.polymarket.com/deposit'); assert.equal(calls[0][1], 'POST'); assert.equal(calls[0][2]['X-Builder-Code'], ENV.PM_BUILDER_CODE); assert.deepEqual(JSON.parse(calls[0][3]), { address: W });
