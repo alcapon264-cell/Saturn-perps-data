@@ -57,12 +57,12 @@ export function createDisc({ fetchImpl, now = Date.now, log = () => {}, hot = ()
     const out = new Map();
     for (const x of gtGrad.values()) out.set(x.mint, x);
     for (const x of live || gradLive()) out.set(x.mint, { ...(out.get(x.mint) || {}), ...x });
-    const t = now(); return [...out.values()].filter(x => t - x.gradAt < 24 * 3600e3).sort((a, b) => b.gradAt - a.gradAt).slice(0, 120);
+    const t = now(); return [...out.values()].filter(x => t - x.gradAt < 24 * 3600e3).sort((a, b) => b.gradAt - a.gradAt).slice(0, 300);
   }
   function holders() {
     const live = new Set(candidates());
     return [...hold].filter(([m, h]) => live.has(m) && h.n > 0).map(([mint, h]) => ({ mint, holders: h.n, name: h.name, symbol: h.symbol, image: h.image || null }))
-      .sort((a, b) => b.holders - a.holders).slice(0, 80);
+      .sort((a, b) => b.holders - a.holders).slice(0, 250);
   }
   return Object.freeze({ start() { const id = setIntervalImpl(run, 60000); if (id && id.unref) id.unref(); setTimeout(run, 5000).unref?.(); }, run, grad, holders, _gtGrad: gtGrad, _hold: hold, _trend: trend });
 }

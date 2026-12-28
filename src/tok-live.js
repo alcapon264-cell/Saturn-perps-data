@@ -151,23 +151,23 @@ export function createTokLive({ WebSocketImpl, upstreams = ['pumpapi', 'pumpport
     if (kind === 'soon') {   /* about to graduate: on the curve, 60-99.9 %, traded in the last 10 min */
       for (const [k, r] of ACT) { if (r.gradAt || t - r.last > 600000 || !PUMP.test(k)) continue; const pc = curvePct(r.mcs); if (!(pc >= 60 && pc < 99.9)) continue;
         const v = actView(k, r, 10); if (v.buys + v.sells < 3) continue; v.curve = +pc.toFixed(1); out.push(v); }
-      return out.sort((a, b) => b.curve - a.curve).slice(0, 80);
+      return out.sort((a, b) => b.curve - a.curve).slice(0, 250);
     }
     if (kind === 'grad') {
       for (const [k, v] of GRAD) { if (t - v.gradAt > 6 * 3600e3) { GRAD.delete(k); continue; } const r = ACT.get(k); out.push(r ? { ...actView(k, r, 10), gradAt: v.gradAt, curve: 100 } : v); }
-      return out.sort((a, b) => b.gradAt - a.gradAt).slice(0, 120);
+      return out.sort((a, b) => b.gradAt - a.gradAt).slice(0, 300);
     }
     if (kind === 'new') {
       const warm = warmNow(t);   /* right after a restart every token looks "new": only tokens seen being created count then */
       for (const [k, r] of ACT) { if (t - r.first > 600000) continue; if (!r.created && (!warm || !(r.firstMcSol > 0 && r.firstMcSol < 32))) continue; out.push(actView(k, r, 2)); }
-      return out.sort((a, b) => b.born - a.born).slice(0, 80);
+      return out.sort((a, b) => b.born - a.born).slice(0, 250);
     }
     for (const [k, r] of ACT) {
       if (t - r.last > 120000) continue; const v = actView(k, r, 5);
       if (v.traders < 4 || v.buys < 5 || v.buySol < 0.5 || !(v.chg > 0) || v.buySol < v.sellSol * 0.8) continue;
       v.score = v.traders * Math.log1p(v.buySol) * (1 + Math.min(v.chg, 300) / 100) * (t - r.first < 3 * 3600e3 ? 1.3 : 1); out.push(v);
     }
-    return out.sort((a, b) => b.score - a.score).slice(0, 60);
+    return out.sort((a, b) => b.score - a.score).slice(0, 150);
   }
   /* candles for one token, aggregated to tf seconds (1..3600), oldest first, at most 1500 */
   function candles(mint, tf = 1) {
