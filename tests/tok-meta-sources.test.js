@@ -39,7 +39,7 @@ test('standard SPL (Metaplex) token with an Arweave uri: name, symbol, picture a
   const f = net([rpcOf(keys => [{ owner: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', data: { parsed: { type: 'mint', info: {} } } }, { owner: META_PROGRAM, data: [metaplexAccount(m, 'Cat Coin', 'CAT', 'ar://TX1').toString('base64'), 'base64'] }]),
     ['https://arweave.net/TX1', () => js({ name: 'ignored', image: 'ar://IMG1', description: 'A cat.' })]]);
   const r = (await createTokMeta({ fetchImpl: f }).resolve([m])).meta[m];
-  assert.deepEqual(r, { name: 'Cat Coin', symbol: 'CAT', image: 'https://arweave.net/IMG1', description: 'A cat.' });
+  assert.deepEqual(r, { name: 'Cat Coin', symbol: 'CAT', image: 'https://arweave.net/IMG1', description: 'A cat.', uri: 'https://arweave.net/TX1' });
   assert.ok(f.calls.some(c => c.includes(JSON.stringify([m, pda]))), 'asks for the mint and its metadata account together');
 });
 test('Token-2022 mint with the tokenMetadata extension (ipfs uri, image under properties.files)', async () => {

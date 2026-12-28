@@ -129,14 +129,14 @@ export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, to
   }
 
   async function one(mint) {
-    const why = []; let name = null, symbol = null, image = null, description = null;
+    const why = []; let name = null, symbol = null, image = null, description = null, uri = null;   /* r1034: the metadata link is kept too, from whichever provider knows it, and sent with the feed */
     const take = o => { if (!o) return; name = name || o.name || null; symbol = symbol || o.symbol || null; image = image || o.image || null; description = description || o.description || null; };
     const live = (() => { try { const t = tok(); return t && t.meta ? t.meta([mint])[mint] : null; } catch { return null; } })();
-    if (live) { name = cleanTxt(live.name); symbol = cleanTxt(live.symbol); if (live.uri) take(await readUri(live.uri, why)); }
+    if (live) { name = cleanTxt(live.name); symbol = cleanTxt(live.symbol); if (live.uri) { uri = live.uri; take(await readUri(live.uri, why)); } }
     const pumpStep = async () => {
     if (!image || !name) {
       const r = await getJson(PUMP_COIN + mint);
-      if (r.j && typeof r.j === 'object' && r.j.mint === mint) { take({ name: cleanTxt(r.j.name), symbol: cleanTxt(r.j.symbol), image: okImg(fixUri(r.j.image_uri)), description: cleanDesc(r.j.description) }); if (!image && r.j.metadata_uri) take(await readUri(r.j.metadata_uri, why)); }
+      if (r.j && typeof r.j === 'object' && r.j.mint === mint) { take({ name: cleanTxt(r.j.name), symbol: cleanTxt(r.j.symbol), image: okImg(fixUri(r.j.image_uri)), description: cleanDesc(r.j.description) }); if (typeof r.j.metadata_uri === 'string' && /^https:\/\//.test(r.j.metadata_uri)) uri = uri || r.j.metadata_uri; if (!image && r.j.metadata_uri) take(await readUri(r.j.metadata_uri, why)); }
       else why.push('pump_' + (r.j ? 'mint_mismatch' : r.why));
     }
     };
@@ -147,7 +147,7 @@ export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, to
       else why.push('st_' + (r.j ? 'no_token' : r.why));
     }
     if (mint.endsWith('pump')) await pumpStep();   /* vanity-suffixed Pump.fun mints: ask Pump.fun first; older Pump.fun coins are asked after the chain and Jupiter */
-    if (!image || !name) { const oc = await onChain(mint, why); if (oc) { name = name || oc.name; symbol = symbol || oc.symbol; if (!image && oc.uri) take(await readUri(oc.uri, why)); } }
+    if (!image || !name) { const oc = await onChain(mint, why); if (oc) { name = name || oc.name; symbol = symbol || oc.symbol; { const fu = fixUri(oc.uri); if (typeof fu === 'string' && /^https:\/\//.test(fu)) uri = uri || fu; } if (!image && oc.uri) take(await readUri(oc.uri, why)); } }
     if (!image || !name) {
       const r = await getJson(JUP_SEARCH + mint); const a = r.j && Array.isArray(r.j) ? r.j.find(x => x && x.id === mint) : null;
       if (a) take({ name: cleanTxt(a.name), symbol: cleanTxt(a.symbol), image: okImg(a.icon) }); else why.push('jup_' + (r.j ? 'no_match' : r.why));
@@ -157,7 +157,7 @@ export function createTokMeta({ fetchImpl = globalThis.fetch, now = Date.now, to
       const r = await getJson(DEX_TOKEN + mint, { max: 262144 }); const a = r.j && Array.isArray(r.j) ? r.j.find(x => x && x.baseToken && x.baseToken.address === mint) : null;
       if (a) take({ name: cleanTxt(a.baseToken.name), symbol: cleanTxt(a.baseToken.symbol), image: okImg(a.info && a.info.imageUrl) }); else why.push('dex_' + (r.j ? 'no_pair' : r.why));
     }
-    const v = name || symbol || image ? { name, symbol, image, description } : null;
+    const v = name || symbol || image || uri ? { name, symbol, image, description, uri } : null;
     const transient = !image && why.some(w => w.includes('err:'));
     if (!image && onMiss) { try { onMiss(mint, why, !!v); } catch {} }
     const soon = transient && why.filter(w => w.includes('err:')).every(w => w.includes('cooldown'));
