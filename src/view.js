@@ -285,7 +285,7 @@ export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = global
   async function marketsView() {
     if (!enabled) return [];
     const st = await sharedState(); const out = [];
-    for (const m of KEYS) {
+    const one = async m => {
       const q = leader ? Q[m] : (st.q[m] || null); if (!leader && q) Object.assign(Q[m], q);
       let last = null; if (!dbDown()) { try { last = await readStore.lastObservation(m); } catch { last = null; } }   /* r711: solo mode skips the database */
       if (!last) { /* the database is slow or unreachable: show the live Hyperliquid price from the socket instead of hiding the market (a real, fresh price, never an estimate) */
@@ -298,7 +298,7 @@ export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = global
       const hist = show && !dbDown() ? await history(m).catch(() => ({ state: 'collecting', hours: 0 })) : { state: 'collecting', hours: 0 };
       const own = show && !dbDown() ? await stats24h(m, hist).catch(() => null) : null;
       const s24 = own || (show ? await venueStats24h(m, q && q.coin, last.price).catch(() => null) : null), vol = show ? venueVolume(q, last.price) : { volume24h: null, openInterest: null };
-      out.push({
+      return {
         icon: (await hasLogo(m).catch(() => false)) ? '/v1/perps/logos/' + m : null,
         market: m, price: show ? last.price : null, observedAt: show ? Math.floor(last.t / 1000) : null, ageMs: show ? ageMs : null, state: show ? state : 'unavailable',
         status: show ? 'ok' : (qual.reason || (last ? 'stale' : 'no_data')),
@@ -306,9 +306,12 @@ export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = global
         source: VIEW_SOURCE, venue: T(m).dex ? 'hyperliquid:' + T(m).dex : 'hyperliquid', venueCoin: q && q.coin || null,
         crossCheck: { source: CHK(m) === 'oracle' ? 'hyperliquid-oracle' : 'coingecko', ok: qual.ok, reason: qual.reason, diffPct: q && q.diffPct != null ? q.diffPct : null, checkedAt: q && q.checkAt ? Math.floor(q.checkAt / 1000) : null },
         history: hist, stats24h: s24, change24h: show && !s24 ? sourceChange(q, last.price) : null, volume24h: vol.volume24h, openInterest: vol.openInterest
-      });
-    }
-    return out;
+      };
+    };
+    /* the markets are built a few at a time (was one after another: ~65 database reads in a row made the first answer take many seconds); order is kept */
+    const rows = new Array(KEYS.length); let ix = 0;
+    await Promise.all(Array.from({ length: Math.min(8, KEYS.length) }, async () => { while (ix < KEYS.length) { const i = ix++; rows[i] = await one(KEYS[i]); } }));
+    return rows.filter(Boolean);
   }
   const visibleKeys = async () => { if (!enabled) return []; const st = await sharedState(); return KEYS.filter(m => verified(leader ? Q[m] : st.q[m])); };
   const isViewMarket = m => KEYS.includes(m);

@@ -60,7 +60,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
       /* r183: Hyperliquid streamed contexts (oracle, 24 h change, volume) for only the first ~10 coins of one connection, so every market after
        * that had no price check, no change and no volume. Coins are now spread over several connections of at most 8 each; only the first
        * connection of a market set also carries allMids (the big all-prices message), so the extra connections cost almost nothing. */
-      const coins = cfg.view.markets.filter(m => VIEW_MARKET_TABLE[m] && VIEW_MARKET_TABLE[m].dex === dex).flatMap(m => VIEW_MARKET_TABLE[m].venueCoins), out = [];
+      const coins = [...new Set([...(dex === '' ? ['BTC', 'ETH', 'SOL'] : []), ...cfg.view.markets.filter(m => VIEW_MARKET_TABLE[m] && VIEW_MARKET_TABLE[m].dex === dex).flatMap(m => VIEW_MARKET_TABLE[m].venueCoins)])], out = [];   /* r-vol: BTC/ETH/SOL also stream their context so their rows can show 24 h volume */
       for (let i = 0; i < coins.length; i += 8) out.push({ dex, coins: coins.slice(i, i + 8), mids: i === 0 });
       return out; }) }) : null;
   /* r144.3 LIVE PRICES: Hyperliquid's socket pushes every coin's mid price several times a second. The latest one per market is published to the
@@ -243,6 +243,8 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
       return [...(solo ? [] : await marketsView().catch(() => [])), ...(await view.marketsView().catch(() => []))]   /* the database being slow or unreachable must not take the whole market list down: Hyperliquid view markets come from memory */
       .map(r => r && REGISTRY[r.market] ? ex({ ...r, provider: REGISTRY[r.market].provider, venue: REGISTRY[r.market].venue }) : r).map(toContract).filter(Boolean)
         .map(r => r.provider === 'hyperliquid' && cfg.hl && cfg.hl.enabled && cfg.hl.verifiedMarkets.includes(r.market) ? { ...r, viewOnly: false } : r)
+        /* BTC/ETH/SOL: 24 h volume and open interest from Hyperliquid's own context stream (fresh only; otherwise left empty) */
+        .map(r => { if (!r || !hlWs || !(r.market === 'BTC' || r.market === 'ETH' || r.market === 'SOL') || r.volume24h != null) return r; try { const c = hlWs.ctx(r.market); if (!c || now() - c.at > 120000) return r; const px = c.markPx > 0 ? c.markPx : r.price; return { ...r, volume24h: c.dayNtlVlm != null && c.dayNtlVlm >= 0 ? c.dayNtlVlm : null, openInterest: c.openInterest != null && c.openInterest >= 0 && px > 0 ? +(c.openInterest * px).toFixed(2) : null }; } catch { return r; } })
         /* r144.3: a market that has a price gets the live (<= 5 s old) one; a market without a price (unavailable / unverified) stays without */
         .map(r => { const x = r && r.price != null ? liveFor(r.market) : null; return x ? { ...r, price: x.price, observedAt: Math.floor(x.at / 1000), ageMs: Math.max(0, now() - x.at), state: 'live', livePrice: true } : r; }); },
     view,
