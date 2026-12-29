@@ -185,7 +185,7 @@ export function createHttpHandler({ adminApi = null, pulseHistApi = null, cfg, s
 
       if (path === '/v1/perps/markets') {
         const v = await cachedSwr('markets', 1000, 30000, getMarketsView);
-        lastMk = now(); if (!mkTimer && typeof setInterval === 'function') { mkTimer = setInterval(() => { if (now() - lastMk > 60000) { clearInterval(mkTimer); mkTimer = null; return; } cached('markets', 0, getMarketsView).catch(() => {}); }, 4000); mkTimer.unref && mkTimer.unref(); }
+        lastMk = now(); if (!mkTimer && typeof setInterval === 'function') { mkTimer = setInterval(() => { cached('markets', 0, getMarketsView).catch(() => {}); }, 8000);   /* kept warm for good: the first open after a quiet spell used to wait for the whole list to be built */ mkTimer.unref && mkTimer.unref(); }
         return send(res, 200, { ok: true, source: SOURCE, timeBasis: 'receive_time', serverTime: Math.floor(now() / 1000), markets: v, build: { commit: cfg.buildCommit || null, viewMarketsConfigured: !!(cfg.view && cfg.view.markets.length), crossCheckConfigured: !!(cfg.view && cfg.view.coingeckoKey) }, ...(v.some(x => x.viewOnly) ? { attribution: { viewOnlyPrices: 'Hyperliquid', crossCheck: 'CoinGecko', text: 'View-only prices from Hyperliquid · checked with CoinGecko' } } : {}) }, cors);
       }
 
