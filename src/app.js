@@ -240,7 +240,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
      * HL_VERIFIED_MARKETS. r132: every row also carries its computed `execution`; toContract() derives `executable` from it (Hyperliquid) or keeps
      * the custody rule (SOL/ETH/BTC, unchanged), so the published flag is the real readiness of the whole path. */
     getMarketsView: async () => { const ex = await executionFor();
-      return [...(solo ? [] : await marketsView().catch(() => [])), ...(await view.marketsView().catch(() => []))]   /* the database being slow or unreachable must not take the whole market list down: Hyperliquid view markets come from memory */
+      return [...(solo ? [] : await marketsView().catch(e => { try { if (now() - (globalThis.__mcLogAt || 0) > 60000) { globalThis.__mcLogAt = now(); log('markets: core rows failed: ' + String(e && e.message || e).slice(0, 160)); } } catch {} return []; })), ...(await view.marketsView().catch(e => { try { if (now() - (globalThis.__mvLogAt || 0) > 60000) { globalThis.__mvLogAt = now(); log('markets: view rows failed: ' + String(e && e.message || e).slice(0, 160)); } } catch {} return []; }))]   /* the database being slow or unreachable must not take the whole market list down: Hyperliquid view markets come from memory */
       .map(r => r && REGISTRY[r.market] ? ex({ ...r, provider: REGISTRY[r.market].provider, venue: REGISTRY[r.market].venue }) : r).map(toContract).filter(Boolean)
         .map(r => r.provider === 'hyperliquid' && cfg.hl && cfg.hl.enabled && cfg.hl.verifiedMarkets.includes(r.market) ? { ...r, viewOnly: false } : r)
         /* BTC/ETH/SOL: 24 h volume and open interest from Hyperliquid's own context stream (fresh only; otherwise left empty) */

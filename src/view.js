@@ -310,7 +310,7 @@ export function createViewMarkets({ cfg, db, readerDb = null, fetchImpl = global
     };
     /* the markets are built a few at a time (was one after another: ~65 database reads in a row made the first answer take many seconds); order is kept */
     const rows = new Array(KEYS.length); let ix = 0;
-    await Promise.all(Array.from({ length: Math.min(8, KEYS.length) }, async () => { while (ix < KEYS.length) { const i = ix++; rows[i] = await one(KEYS[i]); } }));
+    await Promise.all(Array.from({ length: Math.min(8, KEYS.length) }, async () => { while (ix < KEYS.length) { const i = ix++; try { rows[i] = await one(KEYS[i]); } catch (e) { rows[i] = null; metrics?.inc('view_row_failed'); }   /* one market failing never removes the rest */ } }));
     return rows.filter(Boolean);
   }
   const visibleKeys = async () => { if (!enabled) return []; const st = await sharedState(); return KEYS.filter(m => verified(leader ? Q[m] : st.q[m])); };
