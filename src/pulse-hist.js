@@ -1,5 +1,5 @@
 /* r249 Pulse history store. Rows are buffered in memory and written in batches; page() reads older rows for the "load more" scroll. Read-only market data. */
-export function createPulseHist({ db, now = Date.now, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, log = () => {}, keepMs = 3 * 86400000 } = {}) {
+export function createPulseHist({ db, now = Date.now, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval, log = () => {}, keepMs = Math.max(1, Number(process.env.PULSE_HIST_DAYS) || 2) * 86400000 } = {}) {
   const buf = new Map();      /* id -> row waiting to be written */
   const seen = new Map();     /* id -> 1 plain / 2 enriched (already written) */
   let t1 = null, t2 = null, busy = false;
@@ -24,9 +24,25 @@ export function createPulseHist({ db, now = Date.now, setIntervalImpl = setInter
                    : await db.query('SELECT payload FROM pulse_hist WHERE at < $1 ORDER BY at DESC LIMIT $2', [before, limit]);
     return r.rows.map(x => x.payload);
   }
-  async function prune() { try { await db.query('DELETE FROM pulse_hist WHERE at < $1', [now() - keepMs]); } catch {} }
+  /* r1107b: delete old rows in small batches (the single big DELETE kept hitting the statement timeout, so history piled up to 24 GB).
+     Each run removes up to MAXB batches of BATCH rows; it runs every 2 minutes until nothing old is left. */
+  let pruning = false;
+  async function prune() {
+    if (pruning || !db) return; pruning = true;
+    try {
+      const BATCH = 3000, MAXB = 40; let total = 0;
+      for (let i = 0; i < MAXB; i++) {
+        const r = await db.query('DELETE FROM pulse_hist WHERE id IN (SELECT id FROM pulse_hist WHERE at < $1 ORDER BY at LIMIT $2)', [now() - keepMs, BATCH]);
+        const n = (r && (r.rowCount != null ? r.rowCount : (r.rows && r.rows.length))) || 0; total += n;
+        if (n < BATCH) break;
+        await new Promise(res => setTimeout(res, 150));
+      }
+      if (total) log('pulse-hist: pruned ' + total);
+    } catch (e) { log('pulse-hist: prune failed ' + String(e && e.message || e).slice(0, 100)); }
+    pruning = false;
+  }
   return { record, flush, page, prune,
-    start() { if (t1) return; t1 = setIntervalImpl(() => { flush().catch(() => {}); }, 5000); t2 = setIntervalImpl(() => { prune(); }, 3600000); for (const x of [t1, t2]) if (x && x.unref) x.unref(); },
+    start() { if (t1) return; t1 = setIntervalImpl(() => { flush().catch(() => {}); }, 5000); t2 = setIntervalImpl(() => { prune(); }, 120000); for (const x of [t1, t2]) if (x && x.unref) x.unref(); },
     stop() { if (t1) clearIntervalImpl(t1); if (t2) clearIntervalImpl(t2); t1 = t2 = null; },
     stats: () => ({ buffered: buf.size, seen: seen.size }) };
 }
