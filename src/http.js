@@ -5,10 +5,12 @@ import { MARKET_KEYS, SOURCE, VIEW_SOURCE } from './config.js';
 import { TFS, isTf, TF_SEC } from './time.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { clientIp } from './limits.js';
+import { createImgProxy } from './img-proxy.js';
 
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
 export function createHttpHandler({ adminApi = null, pulseHistApi = null, cfg, store, limiter, now, metrics, getHealth, getStatus, getMarketsView, gateway = null, hlGateway = null, pyth = null, pm = null, pmWallet = null, pmTrade = null, view = null, isShuttingDown = () => false, livePx = null, tokApi = null, stocksApi = null, solBalanceApi = null, pulseApi = null, pulseTraderApi = null, ledgerApi = null, championsApi = null }) {
+  const imgProxy = createImgProxy();
   const cache = new Map(); /* key -> {at, v} ; plus in-flight de-duplication */
   const inflight = new Map(); let swept = 0;
   /* r-mem: expired answers are dropped (they used to stay until 500 were stored) */
@@ -176,6 +178,18 @@ export function createHttpHandler({ adminApi = null, pulseHistApi = null, cfg, s
         if (!img) return err(res, 404, 'no_logo', cors);
         res.writeHead(200, { ...cors, 'content-type': img.type, 'content-length': String(img.bytes.length), 'cache-control': 'public, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'", 'cross-origin-resource-policy': 'cross-origin' });
         return res.end(Buffer.from(img.bytes));
+      }
+      /* r-img: token picture proxy (allow-listed hosts only; see img-proxy.js) */
+      if (path === '/v1/img') {
+        if (req.method !== 'GET') return err(res, 405, 'method_not_allowed', cors);
+        if (isShuttingDown()) return err(res, 503, 'shutting_down', cors);
+        if (limiter(ip + '|img', 900)) return err(res, 429, 'rate_limited', { ...cors, 'retry-after': '20' });
+        const r = await imgProxy.get(String(q.get('u') || ''));
+        if (r && r.bad) return err(res, 400, 'bad_url', cors);
+        if (r && r.busy) return err(res, 503, 'busy', { ...cors, 'retry-after': '2' });
+        if (!r) return err(res, 404, 'no_image', { ...cors, 'cache-control': 'public, max-age=60' });
+        res.writeHead(200, { ...cors, 'content-type': r.type, 'content-length': String(r.bytes.length), 'cache-control': 'public, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'", 'cross-origin-resource-policy': 'cross-origin' });
+        return res.end(r.bytes);
       }
       const isRead = path === '/v1/perps/markets' || path === '/v1/perps/candles';
       if (!isRead) return err(res, 404, 'not_found', cors);
