@@ -67,3 +67,11 @@ test('r708 Polymarket trader: every buy / sell / redeem comes back as trades (v2
   assert.equal(code, 200); assert.equal(j.trades.length, 3);
   assert.deepEqual(j.trades.map(x => [x.side, x.usd, x.at]), [['buy', 54, 1800000300], ['sell', 30, 1800000200], ['redeem', 0, 1800000100]]);
 });
+
+test('Polymarket trader: every closed prediction (up to 50) reaches the profile, newest first', async () => {
+  const rows = Array.from({ length: 30 }, (_, i) => ({ title: 'Q' + i, outcome: 'Yes', avgPrice: .5, realizedPnl: i % 2 ? -1 : 2, timestamp: 1000 + (i * 7) % 30 }));
+  const f = async url => /\/value/.test(url) ? J([{ user: A, value: 1 }]) : /status=CLOSED/.test(url) ? J(rows) : J([]);
+  const T = createPulseTrader({ fetchImpl: f, now: () => NOW }); const [code, r] = await T.get(A, 'pm'); assert.equal(code, 200);
+  assert.equal(r.stats.trades, 30); assert.equal(r.stats.recent.length, 30, 'not cut to 12');
+  const at = r.stats.recent.map(x => x.at); assert.deepEqual(at, [...at].sort((a, b) => b - a), 'newest first');
+});
