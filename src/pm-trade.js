@@ -23,7 +23,10 @@ export const PMX = Object.freeze({
   v2Exchange: '0xe3333700cA9d93003F00f0F71f8515005F6c00Aa',
   standardExchange: '0xE111180000d2663C0091e4f400237545B87B996B',
   negRiskExchange: '0xe2222d279d744050d28e00520010520000310F59',
-  negRiskAdapter: '0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296'
+  negRiskAdapter: '0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296',
+  router: '0x12121212006e4CD160D18e3f00711DA5c3372600',
+  ctfAdapter: '0xAdA100Db00Ca00073811820692005400218FcE1f',
+  negRiskCtfAdapter: '0xadA2005600Dec949baf300f4C6120000bDB6eAab'
 });
 /* the documented approval set (docs.polymarket.com/trading/deposit-wallets "Approval Set"); selectors: approve 0x095ea7b3, setApprovalForAll 0xa22cb465 */
 const lc = s => String(s || '').toLowerCase();
@@ -69,6 +72,39 @@ export function selfWithdrawAllowed(calls, from) {
   return /^[0-9a-f]{64}$/.test(d.slice(74)) && /[1-9a-f]/.test(d.slice(74));
 }
 
+
+/* r1162 CLAIM (redeem a settled, winning bet). Redeem has no recipient argument: Polymarket's Router / collateral adapters pay the pUSD to the calling deposit wallet itself.
+   Allowed batch = 1 or 2 calls, always ending in exactly ONE redeem call:
+     [optional] PositionManager.setApprovalForAll(Router,true)  | CTF.setApprovalForAll(CtfCollateralAdapter or NegRiskCtfCollateralAdapter,true)
+     Router.redeem(bytes31,uint256,uint256 amount>0, outcomeIndex 0|1)   (selector 0xd217a3cc)
+     | CtfCollateralAdapter / NegRiskCtfCollateralAdapter.redeemPositions(pUSD, 0x00..00, conditionId, [1,2])   (selector 0x01b7037c) */
+const REDEEM_V2 = '0xd217a3cc', REDEEM_CTF = '0x01b7037c';
+export function redeemBatchAllowed(calls) {
+  if (!Array.isArray(calls) || calls.length < 1 || calls.length > 2) return false;
+  let redeems = 0;
+  calls.forEach((c, i) => {
+    if (!c || typeof c !== 'object' || Object.keys(c).some(k => !['target', 'value', 'data'].includes(k)) || String(c.value) !== '0' || typeof c.data !== 'string' || !/^0x[0-9a-fA-F]*$/.test(c.data)) { redeems = -99; return; }
+    const d = c.data.toLowerCase(), t = lc(c.target), sel = d.slice(0, 10), W = n => d.slice(10 + 64 * n, 10 + 64 * (n + 1));
+    if (sel === SET_ALL) {
+      const ok = d.length === 2 + 8 + 128 && W(1) === '0'.repeat(63) + '1' && i === 0 && calls.length === 2 &&
+        ((t === lc(PMX.positionManager) && '0x' + W(0).slice(24) === lc(PMX.router) && W(0).slice(0, 24) === '0'.repeat(24)) ||
+         (t === lc(PMX.ctf) && W(0).slice(0, 24) === '0'.repeat(24) && ['0x' + W(0).slice(24)].some(a => a === lc(PMX.ctfAdapter) || a === lc(PMX.negRiskCtfAdapter))));
+      if (!ok) redeems = -99; return;
+    }
+    if (sel === REDEEM_V2 && t === lc(PMX.router) && i === calls.length - 1) {
+      const ok = d.length === 2 + 8 + 192 && /^[0-9a-f]{62}00$/.test(W(0)) && /^0{63}[01]$/.test(W(1)) && /^[0-9a-f]{64}$/.test(W(2)) && /[1-9a-f]/.test(W(2));
+      if (ok) redeems++; else redeems = -99; return;
+    }
+    if (sel === REDEEM_CTF && (t === lc(PMX.ctfAdapter) || t === lc(PMX.negRiskCtfAdapter)) && i === calls.length - 1) {
+      const ok = d.length === 2 + 8 + 64 * 7 && '0x' + W(0).slice(24) === lc(PMX.pUSD) && W(0).slice(0, 24) === '0'.repeat(24) && W(1) === '0'.repeat(64) && /^[0-9a-f]{64}$/.test(W(2)) &&
+        W(3) === '0'.repeat(62) + '80' && W(4) === '0'.repeat(63) + '2' && W(5) === '0'.repeat(63) + '1' && W(6) === '0'.repeat(63) + '2';
+      if (ok) redeems++; else redeems = -99; return;
+    }
+    redeems = -99;
+  });
+  return redeems === 1;
+}
+
 /* validate a relayer request the browser wants Saturn's builder headers for */
 export function validateRelayer(method, path, body) {
   if (method === 'GET') {
@@ -95,7 +131,7 @@ export function validateRelayer(method, path, body) {
   if (!p || typeof p !== 'object' || !ADDR.test(p.depositWallet || '') || !DIGITS.test(String(p.deadline)) || !Array.isArray(p.calls)) return 'bad_params';
   if (Object.keys(p).some(k => !['depositWallet', 'deadline', 'calls'].includes(k))) return 'unexpected_field';
   if (p.calls.length < 1 || p.calls.length > ALLOWED_CALLS.length) return 'bad_calls';
-  if (!selfWithdrawAllowed(p.calls, b.from) && !p.calls.every(callAllowed)) return 'call_not_allowed';
+  if (!selfWithdrawAllowed(p.calls, b.from) && !redeemBatchAllowed(p.calls) && !p.calls.every(callAllowed)) return 'call_not_allowed';
   return null;
 }
 
