@@ -29,7 +29,7 @@ export function createCandleEngine({ store, cfg, now = Date.now, metrics, onCand
   /* finalise every forming candle whose bucket (plus one sample of grace) has elapsed */
   async function finalizeDue(market) {
     const t = now(); let n = 0;
-    for (const f of await store.formingCandles(market)) {
+    for (const f of await store.formingCandles(market, t)) {
       if (t < bucketEndMs(f.startMs, f.tf) + graceMs) continue;
       const obs = await store.observations(market, f.startMs, bucketEndMs(f.startMs, f.tf));
       const k = buildCandle(obs, opts(f.startMs, f.tf, t));

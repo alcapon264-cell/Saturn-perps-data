@@ -61,8 +61,9 @@ export function createStore(db, { tableSet = 'jlp', source = SOURCE } = {}) {
         [SRC, market, k.tf, ts(k.startMs), String(k.o), String(k.h), String(k.l), String(k.c), k.n, k.expected, k.coverage, k.maxGapSec, ts(k.firstObsMs), ts(k.lastObsMs), k.status, k.valid]);
       return r.rows.length === 1;
     },
-    async formingCandles(market) {
-      const r = await db.query("SELECT tf, extract(epoch from bucket_start)*1000 AS s FROM " + T.candles + " WHERE source=$1 AND market=$2 AND status='forming'", [SRC, market]);
+    async formingCandles(market, nowMs = Date.now()) {
+      /* r-perf: the old query had no time limit, so Postgres read ~40,000 rows per market (every timeframe, every old candle) to find ~5 forming ones, and it ran for every market every second. That kept the 0.5-CPU database at 100% and took 3-6 s per market. A live forming candle is never older than its own bucket (4h at most) plus grace, so 8 hours is a safe window and lets the primary key answer it directly. */
+      const r = await db.query("SELECT tf, extract(epoch from bucket_start)*1000 AS s FROM " + T.candles + " WHERE source=$1 AND market=$2 AND tf = ANY($3::text[]) AND bucket_start >= to_timestamp($4) AND status='forming'", [SRC, market, Object.keys(TF_SEC), (nowMs - 8 * 3600000) / 1000]);
       return r.rows.map(x => ({ tf: x.tf, startMs: Math.round(n(x.s)) }));
     },
     async lastCompleteStartMs(market, tf) {
