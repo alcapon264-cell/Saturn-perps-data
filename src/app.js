@@ -229,7 +229,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
   const tokRisk = createTokRisk({ api: (process.env.SOLANA_TRACKER_KEY || '').trim() ? { key: (process.env.SOLANA_TRACKER_KEY || '').trim(), fetchImpl: viewFetchImpl } : null, log });
   let tokPnl = null; try { if (ledgerRpcUrl) { const stKey = (process.env.SOLANA_TRACKER_KEY || '').trim(); tokPnl = createTokPnl({ rpc: createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }), api: stKey ? { key: stKey, fetchImpl: viewFetchImpl } : null, log }); } } catch (e) { log('tok pnl disabled:', e.message); }
   let ledgerRpc = null; const ledgerBackfill = process.env.LEDGER_BACKFILL === '1';
-  if (ledgerStore && ledgerRpcUrl) { try { ledgerRpc = createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl }); ledgerSync = createLedgerSync({ store: ledgerStore, rpc: ledgerRpc, trackFromStart: process.env.LEDGER_BACKFILL !== '1', log }); } catch (e) { log('ledger disabled:', e.message); } }
+  if (ledgerStore && ledgerRpcUrl) { try { ledgerRpc = createSolRpc({ fetchImpl: viewFetchImpl, url: ledgerRpcUrl, minGapMs: Number(process.env.LEDGER_RPC_MIN_GAP_MS) >= 0 && process.env.LEDGER_RPC_MIN_GAP_MS ? Number(process.env.LEDGER_RPC_MIN_GAP_MS) : 300, cooldownMs: 3000 }); ledgerSync = createLedgerSync({ store: ledgerStore, rpc: ledgerRpc, trackFromStart: process.env.LEDGER_BACKFILL !== '1', log }); } catch (e) { log('ledger disabled:', e.message); } }
   let statusFn = null;
   const adminApi = createAdmin({ token: process.env.ADMIN_TOKEN || process.env.ADMIN_STATUS_TOKEN || '', now, limiter, getStatus: () => (statusFn ? statusFn() : {}), tokMetaStats: () => tokMeta.stats(), fees: () => (hlGateway && hlGateway.adminFees ? hlGateway.adminFees() : null) });
   const handler = createHttpHandler({ adminApi,
@@ -414,7 +414,7 @@ export function createApp({ cfg, db, readerDb = null, ledgerDb = null, fetchImpl
     if (pulseHist) { pulseHist.start(); setIntervalImpl(() => { try { for (const i of pulseAct ? pulseAct.list({ limit: 1500 }) : []) pulseHist.record(i.id, i.kind, i.at, i, i.act ? 2 : 1); } catch {} }, 8000).unref?.(); }
     if (ledgerSync && !ledgerTimer) { ledgerTimer = setIntervalImpl(() => { /* r282 up to 2 wallets at once, a tick every 6 s (was one wallet per 20 s); a wallet that stopped at its per-run limit goes back in the queue until its history is fully indexed */
       if (ledgerActive >= 2) return; const w = ledgerQueue.values().next().value; if (!w) return; ledgerQueue.delete(w); ledgerActive++;
-      ledgerSync.run(w).then(r => { if (r && r.status === 'partial' && ledgerQueue.size < 200) ledgerQueue.add(w); }).catch(() => {}).finally(() => { ledgerActive--; }); }, 6000); if (ledgerTimer && ledgerTimer.unref) ledgerTimer.unref(); }
+      ledgerSync.run(w).then(r => { if (r && r.status === 'partial' && !r.rateLimited && ledgerQueue.size < 200) ledgerQueue.add(w); }).catch(() => {}).finally(() => { ledgerActive--; }); }, 6000); if (ledgerTimer && ledgerTimer.unref) ledgerTimer.unref(); }
     log('listening on ' + server.address().port);
     await initWithRetry();
     every(() => ready && becomeLeader(), 15000);

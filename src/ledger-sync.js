@@ -30,7 +30,7 @@ export function createLedgerSync({ store, rpc, now = Date.now, pageSize = 100, m
     let ok = 0;
     for (const sig of sigs) {
       if (!SIG.test(sig)) continue;
-      let tx; try { tx = await rpc.tx(sig); } catch (e) { tx = undefined; s.err = String(e && e.message || e).slice(0, 120); }
+      let tx; try { tx = await rpc.tx(sig); } catch (e) { if (e && e.rateLimited) throw e; tx = undefined; s.err = String(e && e.message || e).slice(0, 120); }
       if (tx === undefined) { s.failed[sig] = (s.failed[sig] || 0) + 1; continue; }            /* provider error: retry later */
       if (tx === null) { s.failed[sig] = (s.failed[sig] || 0) + 1; s.err = 'transaction unavailable from provider'; continue; }   /* pruned / not yet finalized: retried, then reported as a gap (never silently skipped) */
       delete s.failed[sig];
@@ -92,6 +92,10 @@ export function createLedgerSync({ store, rpc, now = Date.now, pageSize = 100, m
       s.status = s.done ? (stuck || Object.keys(s.failed).length ? 'complete-with-gaps' : 'complete') : 'partial'; s.stuck = stuck; s.updatedAt = now(); await store.saveState(wallet, s);
       return { wallet, status: s.status, done: s.done, txCount: s.txCount, eventCount: s.eventCount, pendingRetries: Object.keys(s.failed).length };
     } catch (e) {
+      if (e && e.rateLimited) {   /* provider said 'too many requests' even after the waits: nothing is marked failed, the cursor stays where it was, and the wallet is tried again later */
+        const s = { ...emptyState(), ...(await store.getState(wallet).catch(() => null) || {}) }; s.status = 'partial'; s.err = 'rpc http 429'; s.updatedAt = now(); await store.saveState(wallet, s).catch(() => {});
+        return { wallet, status: 'partial', rateLimited: true };
+      }
       const s = { ...emptyState(), ...(await store.getState(wallet).catch(() => null) || {}) }; s.status = 'error'; s.err = String(e && e.message || e).slice(0, 160); s.updatedAt = now(); await store.saveState(wallet, s).catch(() => {}); log('ledger-sync', wallet.slice(0, 6), s.err);
       return { wallet, status: 'error', error: s.err };
     } finally { running.delete(wallet); }
